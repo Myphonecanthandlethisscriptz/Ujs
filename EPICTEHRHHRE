@@ -1,6 +1,7 @@
 -- Pixel chat + overhead health bars + old lobby music + music replacer, in one script.
 -- The parts run separately: if one fails or exits early (for example the chat is skipped in a blocked game,
--- or the lobby music part finds no audio files), the others keep running.
+-- the health bars part doesn't find the Health GUI, or the lobby music part finds no audio files),
+-- the others keep running.
 
 local StarterGui = game:GetService("StarterGui")
 
@@ -967,45 +968,13 @@ local function runHealthBars()
 		end)
 	end
 
-	-- Find the health bar GUI in ReplicatedStorage (name containing "health")
-	local function findTemplate()
-		local exact = nil
-		local screenMatch = nil
-		local anyMatch = nil
-		for _, d in ipairs(ReplicatedStorage:GetDescendants()) do
-			local n = string.lower(d.Name)
-			if string.find(n, "health", 1, true) then
-				local isGui = d:IsA("LayerCollector") or d:IsA("GuiObject") or d:IsA("Folder")
-				if isGui then
-					if not exact and (n == "health" or n == "healthbar") then
-						exact = d
-					elseif not screenMatch and (d:IsA("ScreenGui") or d:IsA("BillboardGui")) then
-						screenMatch = d
-					elseif not anyMatch then
-						anyMatch = d
-					end
-				end
-			end
-		end
-		return exact or screenMatch or anyMatch
-	end
-
-	local template = findTemplate()
-	local waited = 0
-	while not template and waited < 10 do
-		task.wait(0.5)
-		waited += 0.5
-		template = findTemplate()
-	end
-
-	if not template then
-		local names = {}
-		for _, child in ipairs(ReplicatedStorage:GetChildren()) do
-			if #names < 10 then
-				table.insert(names, child.Name)
-			end
-		end
-		notify("No GUI with 'health' in its name found in ReplicatedStorage. It contains: " .. table.concat(names, ", "))
+	-- The Health GUI must be a ScreenGui named exactly "Health" sitting directly in ReplicatedStorage,
+	-- and it must contain the "Meter" bar. If it isn't there, this part simply ends and changes nothing.
+	local template = ReplicatedStorage:WaitForChild("Health", 5)
+	if not template
+		or not (template:IsA("ScreenGui") or template:IsA("BillboardGui"))
+		or not template:FindFirstChild("Meter", true) then
+		print("[HealthBar] No 'Health' bar found in ReplicatedStorage - health bars not started")
 		return
 	end
 
