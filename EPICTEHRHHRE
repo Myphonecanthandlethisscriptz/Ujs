@@ -1,0 +1,1690 @@
+-- Pixel chat + overhead health bars + old lobby music + music replacer, in one script.
+-- The parts run separately: if one fails or exits early (for example the chat is skipped in a blocked game,
+-- or the lobby music part finds no audio files), the others keep running.
+
+local StarterGui = game:GetService("StarterGui")
+
+-- Shows "<name> (check mark)" as a Roblox notification when a part has finished loading
+local CHECK = string.char(226, 156, 148)
+local function loaded(name)
+	print("[Loaded] " .. name)
+	task.spawn(function()
+		for _ = 1, 20 do
+			local ok = pcall(function()
+				StarterGui:SetCore("SendNotification", { Title = name .. " " .. CHECK, Text = "Loaded", Duration = 4 })
+			end)
+			if ok then
+				break
+			end
+			task.wait(0.5)
+		end
+	end)
+end
+
+-- ========== PART 1: PIXEL CHAT ==========
+local function runPixelChat()
+	local Players = game:GetService("Players")
+	local StarterGui = game:GetService("StarterGui")
+	local TextChatService = game:GetService("TextChatService")
+	local UserInputService = game:GetService("UserInputService")
+	local TweenService = game:GetService("TweenService")
+	local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+	-- The game in your recording uses the LEGACY chat (PlayerGui.Chat), not TextChatService.
+	local IS_LEGACY = TextChatService.ChatVersion == Enum.ChatVersion.LegacyChatService
+
+	local localPlayer = Players.LocalPlayer
+
+	-- Block TSB by PlaceId or UniverseId (only returns early when matched)
+	local BLOCKED_PLACE_IDS: { [number]: boolean } = {
+		[10449761463] = true,
+	}
+
+	local BLOCKED_UNIVERSE_IDS: { [number]: boolean } = {}
+
+	local gameNameLower = string.lower(game.Name)
+	local isBlockedGame = BLOCKED_PLACE_IDS[game.PlaceId]
+		or BLOCKED_UNIVERSE_IDS[game.GameId]
+		or string.find(gameNameLower, "strongest battlegrounds", 1, true) ~= nil
+
+	if isBlockedGame then
+		local gui = localPlayer:FindFirstChildOfClass("PlayerGui")
+		if gui then
+			for _, n in ipairs({ "PixelChatGui", "TopbarStandard" }) do
+				local old = gui:FindFirstChild(n)
+				if old then
+					old:Destroy()
+				end
+			end
+		end
+		return
+	end
+
+	local PIXEL_FONT = Font.fromEnum(Enum.Font.Arcade)
+	local TEXT_SIZE = 15
+	local SHOW_TIMESTAMPS = false
+
+	-- Panel look: pitch black. Raise PANEL_TRANSPARENCY (e.g. 0.4) if you want it see-through.
+	local PANEL_COLOR = Color3.fromRGB(0, 0, 0)
+	local PANEL_TRANSPARENCY = 0
+
+	local NAME_PALETTE = {
+		Color3.fromRGB(255, 110, 110),
+		Color3.fromRGB(115, 225, 255),
+		Color3.fromRGB(255, 230, 110),
+		Color3.fromRGB(145, 255, 145),
+		Color3.fromRGB(255, 150, 235),
+		Color3.fromRGB(255, 175, 105),
+		Color3.fromRGB(185, 155, 255),
+		Color3.fromRGB(120, 255, 215),
+	}
+
+	local function getPlayerNameColor(userId: number?): Color3
+		if not userId or userId <= 0 then
+			return Color3.fromRGB(255, 230, 110)
+		end
+		return NAME_PALETTE[(userId % #NAME_PALETTE) + 1]
+	end
+
+	local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui") or localPlayer:WaitForChild("PlayerGui")
+
+	for _, name in ipairs({ "PixelChatGui", "TopbarStandard" }) do
+		local old = playerGui:FindFirstChild(name)
+		if old then
+			old:Destroy()
+		end
+	end
+
+
+	-- Chat ScreenGui positioned right below topbar
+	local START_POS = UDim2.fromOffset(4, 46)
+	local START_SIZE = UDim2.fromOffset(560, 250)
+
+	local screenGui = Instance.new("ScreenGui")
+	screenGui.Name = "PixelChatGui"
+	screenGui.ResetOnSpawn = false
+	screenGui.IgnoreGuiInset = true
+	screenGui.DisplayOrder = 50
+	screenGui.Parent = playerGui
+
+	local container = Instance.new("Frame")
+	container.Name = "ChatContainer"
+	container.Position = START_POS
+	container.Size = START_SIZE
+	container.BackgroundTransparency = 1
+	container.Visible = true
+	container.Parent = screenGui
+
+	-- Top drag strip
+	local dragHandle = Instance.new("TextButton")
+	dragHandle.Name = "DragHandle"
+	dragHandle.Position = UDim2.fromOffset(0, 0)
+	dragHandle.Size = UDim2.new(1, 0, 0, 12)
+	dragHandle.BackgroundTransparency = 1
+	dragHandle.AutoButtonColor = false
+	dragHandle.Active = true
+	dragHandle.Text = ""
+	dragHandle.ZIndex = 5
+	dragHandle.Parent = container
+
+	-- Log box
+	local logFrame = Instance.new("ScrollingFrame")
+	logFrame.Name = "MessageLog"
+	logFrame.Position = UDim2.fromOffset(0, 12)
+	logFrame.Size = UDim2.new(1, 0, 1, -48)
+	logFrame.BackgroundColor3 = PANEL_COLOR
+	logFrame.BackgroundTransparency = PANEL_TRANSPARENCY
+	logFrame.BorderSizePixel = 0
+	logFrame.ScrollBarThickness = 4
+	logFrame.CanvasSize = UDim2.fromOffset(0, 0)
+	logFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	logFrame.Parent = container
+
+	local listLayout = Instance.new("UIListLayout")
+	listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	listLayout.Padding = UDim.new(0, 2)
+	listLayout.Parent = logFrame
+
+	local padding = Instance.new("UIPadding")
+	padding.PaddingTop = UDim.new(0, 6)
+	padding.PaddingBottom = UDim.new(0, 6)
+	padding.PaddingLeft = UDim.new(0, 8)
+	padding.PaddingRight = UDim.new(0, 8)
+	padding.Parent = logFrame
+
+	-- Bottom input bar + right corner resize box
+	local bottomRow = Instance.new("Frame")
+	bottomRow.Name = "BottomRow"
+	bottomRow.Position = UDim2.new(0, 0, 1, -34)
+	bottomRow.Size = UDim2.new(1, 0, 0, 34)
+	bottomRow.BackgroundTransparency = 1
+	bottomRow.Parent = container
+
+	local inputBg = Instance.new("Frame")
+	inputBg.Name = "InputBg"
+	inputBg.Position = UDim2.fromOffset(0, 0)
+	inputBg.Size = UDim2.new(1, -36, 1, 0)
+	inputBg.BackgroundColor3 = PANEL_COLOR
+	inputBg.BackgroundTransparency = PANEL_TRANSPARENCY
+	inputBg.BorderSizePixel = 0
+	inputBg.Parent = bottomRow
+
+	-- Darker inset box inside the input bar (6px margin on every side, like the screenshot)
+	local inputInner = Instance.new("Frame")
+	inputInner.Name = "InputInner"
+	inputInner.Position = UDim2.fromOffset(6, 6)
+	inputInner.Size = UDim2.new(1, -12, 1, -12)
+	inputInner.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+	inputInner.BackgroundTransparency = 0.42
+	inputInner.BorderSizePixel = 0
+	inputInner.Parent = inputBg
+
+	local inputBox = Instance.new("TextBox")
+	inputBox.Name = "ChatInput"
+	inputBox.Size = UDim2.fromScale(1, 1)
+	inputBox.BackgroundTransparency = 1
+	inputBox.ClearTextOnFocus = false
+	inputBox.TextEditable = true
+	inputBox.Text = ""
+	inputBox.PlaceholderText = ""
+	inputBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+	inputBox.TextXAlignment = Enum.TextXAlignment.Left
+	inputBox.FontFace = PIXEL_FONT
+	inputBox.TextSize = TEXT_SIZE
+	inputBox.Parent = inputInner
+
+	local inputPadding = Instance.new("UIPadding")
+	inputPadding.PaddingLeft = UDim.new(0, 4)
+	inputPadding.PaddingRight = UDim.new(0, 4)
+	inputPadding.Parent = inputBox
+
+	local resizeBox = Instance.new("ImageButton")
+	resizeBox.Name = "ResizeBox"
+	resizeBox.Position = UDim2.new(1, -34, 0, 0)
+	resizeBox.Size = UDim2.fromOffset(34, 34)
+	resizeBox.BackgroundColor3 = PANEL_COLOR
+	resizeBox.BackgroundTransparency = PANEL_TRANSPARENCY
+	resizeBox.BorderSizePixel = 0
+	resizeBox.AutoButtonColor = false
+	resizeBox.Active = true
+	resizeBox.Image = "rbxassetid://261880743"
+	resizeBox.ImageColor3 = Color3.fromRGB(165, 165, 165)
+	resizeBox.ScaleType = Enum.ScaleType.Stretch
+	resizeBox.Parent = bottomRow
+
+	-- Dragging and resizing strictly gated to holding MouseButton1/Touch on the handle
+	local dragging = false
+	local resizing = false
+	local pointerStart = Vector2.zero
+	local startPos = START_POS
+	local startSize = START_SIZE
+
+	local function stopDragOrResize()
+		dragging = false
+		resizing = false
+	end
+
+	dragHandle.InputBegan:Connect(function(input: InputObject)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			resizing = false
+			dragging = true
+			pointerStart = Vector2.new(input.Position.X, input.Position.Y)
+			startPos = container.Position
+		end
+	end)
+
+	resizeBox.InputBegan:Connect(function(input: InputObject)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+			resizing = true
+			pointerStart = Vector2.new(input.Position.X, input.Position.Y)
+			startSize = container.Size
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input: InputObject)
+		if not dragging and not resizing then
+			return
+		end
+		if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then
+			return
+		end
+		-- FIX: this check used to test for MouseButton1 after already filtering to
+		-- MouseMovement, so it could never run. Now it checks on mouse movement.
+		if input.UserInputType == Enum.UserInputType.MouseMovement
+			and not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+			stopDragOrResize()
+			return
+		end
+
+		local now = Vector2.new(input.Position.X, input.Position.Y)
+		local delta = now - pointerStart
+
+		if dragging then
+			container.Position = UDim2.fromOffset(
+				math.max(0, startPos.X.Offset + delta.X),
+				math.max(0, startPos.Y.Offset + delta.Y)
+			)
+		elseif resizing then
+			local newW = math.clamp(startSize.X.Offset + delta.X, 260, 900)
+			local newH = math.clamp(startSize.Y.Offset + delta.Y, 120, 650)
+			container.Size = UDim2.fromOffset(newW, newH)
+		end
+	end)
+
+	UserInputService.InputEnded:Connect(function(input: InputObject)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			stopDragOrResize()
+		end
+	end)
+
+	UserInputService.WindowFocusReleased:Connect(stopDragOrResize)
+
+	-- Visibility state (controlled by Roblox's own chat button, see the sync loop at the bottom)
+	local chatVisible = true
+	local mutedUserIds: { [number]: boolean } = {}
+	local pendingOwn: { string } = {}
+
+	local function setChatVisible(visible: boolean)
+		chatVisible = visible
+		container.Visible = visible
+		if not visible and inputBox:IsFocused() then
+			inputBox:ReleaseFocus()
+		end
+	end
+
+	-- Overhead Pixel Bubble positioned cleanly above Head
+	local function showPixelBubble(player: Player, messageText: string, bubbleColor: Color3?)
+		if mutedUserIds[player.UserId] then
+			return
+		end
+		local character = player.Character
+		if not character then
+			return
+		end
+		local head = character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart")
+		if not head or not head:IsA("BasePart") then
+			return
+		end
+		local oldBubble = head:FindFirstChild("PixelChatBubble")
+		if oldBubble then
+			oldBubble:Destroy()
+		end
+
+		local billboard = Instance.new("BillboardGui")
+		billboard.Name = "PixelChatBubble"
+		billboard.Adornee = head
+		billboard.AlwaysOnTop = false
+		billboard.MaxDistance = 45
+		-- Tall, unclipped container; the bubble sits at the bottom and grows UPWARD as the text gets longer
+		billboard.Size = UDim2.fromOffset(240, 400)
+		billboard.SizeOffset = Vector2.new(0, 0.5)
+		billboard.ClipsDescendants = false
+		billboard.StudsOffset = Vector3.new(0, 2.2, 0)
+		billboard.Parent = head
+
+		local bg = Instance.new("Frame")
+		bg.Name = "BubbleBox"
+		bg.AnchorPoint = Vector2.new(0.5, 1)
+		bg.Position = UDim2.fromScale(0.5, 1)
+		bg.Size = UDim2.fromOffset(0, 0)
+		bg.AutomaticSize = Enum.AutomaticSize.XY
+		bg.BackgroundColor3 = Color3.fromRGB(12, 12, 12)
+		bg.BackgroundTransparency = 0.25
+		bg.BorderSizePixel = 0
+		bg.Parent = billboard
+
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = Color3.fromRGB(255, 255, 255)
+		stroke.Thickness = 1.5
+		stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		stroke.Parent = bg
+
+		local bPad = Instance.new("UIPadding")
+		bPad.PaddingTop = UDim.new(0, 5)
+		bPad.PaddingBottom = UDim.new(0, 5)
+		bPad.PaddingLeft = UDim.new(0, 9)
+		bPad.PaddingRight = UDim.new(0, 9)
+		bPad.Parent = bg
+
+		local label = Instance.new("TextLabel")
+		label.Size = UDim2.fromOffset(0, 0)
+		label.AutomaticSize = Enum.AutomaticSize.XY
+		label.BackgroundTransparency = 1
+		label.TextWrapped = true
+		label.RichText = false
+		label.Text = messageText
+		label.TextColor3 = bubbleColor or Color3.fromRGB(255, 255, 255)
+		label.FontFace = PIXEL_FONT
+		label.TextSize = 15
+		label.Parent = bg
+
+		-- FIX: the width limit belongs on the label (so the text actually wraps),
+		-- not on the frame around it.
+		local sizeLimit = Instance.new("UISizeConstraint")
+		sizeLimit.MaxSize = Vector2.new(200, 360)
+		sizeLimit.Parent = label
+
+		-- longer messages stay up longer (5s minimum, 12s maximum)
+		task.delay(math.clamp(3 + #messageText * 0.06, 5, 12), function()
+			if not billboard or not billboard.Parent then
+				return
+			end
+			local fadeBg = TweenService:Create(bg, TweenInfo.new(0.35), { BackgroundTransparency = 1 })
+			local fadeText = TweenService:Create(label, TweenInfo.new(0.35), { TextTransparency = 1 })
+			local fadeStroke = TweenService:Create(stroke, TweenInfo.new(0.35), { Transparency = 1 })
+			fadeBg:Play()
+			fadeText:Play()
+			fadeStroke:Play()
+			fadeText.Completed:Wait()
+			if billboard and billboard.Parent then
+				billboard:Destroy()
+			end
+		end)
+	end
+
+	local messageIndex = 0
+	local function clearChatLog()
+		for _, child in ipairs(logFrame:GetChildren()) do
+			if child:IsA("TextLabel") then
+				child:Destroy()
+			end
+		end
+		messageIndex = 0
+	end
+
+	local function appendMessage(prefix: string, body: string, color: Color3)
+		messageIndex += 1
+		local stamp = SHOW_TIMESTAMPS and ("[" .. os.date("%H:%M") .. "] ") or ""
+		local senderPart = prefix ~= "" and (prefix .. ": ") or ""
+
+		local label = Instance.new("TextLabel")
+		label.Name = "Msg_" .. tostring(messageIndex)
+		label.LayoutOrder = messageIndex
+		label.Size = UDim2.new(1, 0, 0, 0)
+		label.AutomaticSize = Enum.AutomaticSize.Y
+		label.BackgroundTransparency = 1
+		label.TextWrapped = true
+		label.RichText = false
+		label.TextXAlignment = Enum.TextXAlignment.Left
+		label.TextColor3 = color
+		label.FontFace = PIXEL_FONT
+		label.TextSize = TEXT_SIZE
+		label.Text = stamp .. senderPart .. body
+		label.Parent = logFrame
+
+		task.defer(function()
+			logFrame.CanvasPosition = Vector2.new(0, math.max(0, logFrame.AbsoluteCanvasSize.Y - logFrame.AbsoluteSize.Y))
+		end)
+	end
+
+	local function findPlayerByNameQuery(query: string): Player?
+		local lower = string.lower(query)
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if string.find(string.lower(plr.Name), lower, 1, true) or string.find(string.lower(plr.DisplayName), lower, 1, true) then
+				return plr
+			end
+		end
+		return nil
+	end
+
+	local function handleLocalCommand(raw: string): boolean
+		local lower = string.lower(raw)
+		if lower == "/?" or lower == "/help" then
+			appendMessage("", "Commands: /clear, /mute <name>, /unmute <name>", Color3.fromRGB(255, 255, 255))
+			return true
+		end
+
+		if lower == "/clear" then
+			clearChatLog()
+			appendMessage("SYS", "Chat cleared.", Color3.fromRGB(140, 220, 255))
+			return true
+		end
+
+		local muteArg = string.match(raw, "^/[mM][uU][tT][eE]%s+(.+)$")
+		if muteArg then
+			local target = findPlayerByNameQuery(muteArg)
+			if target then
+				mutedUserIds[target.UserId] = true
+				appendMessage("SYS", "Muted " .. target.DisplayName, Color3.fromRGB(255, 175, 105))
+			else
+				appendMessage("SYS", "Player not found: " .. muteArg, Color3.fromRGB(255, 110, 110))
+			end
+			return true
+		end
+
+		local unmuteArg = string.match(raw, "^/[uU][nN][mM][uU][tT][eE]%s+(.+)$")
+		if unmuteArg then
+			local target = findPlayerByNameQuery(unmuteArg)
+			if target then
+				mutedUserIds[target.UserId] = nil
+				appendMessage("SYS", "Unmuted " .. target.DisplayName, Color3.fromRGB(145, 255, 145))
+			else
+				appendMessage("SYS", "Player not found: " .. unmuteArg, Color3.fromRGB(255, 110, 110))
+			end
+			return true
+		end
+
+		return false
+	end
+
+	-- Sending works with BOTH chat systems, chosen at send time (not only by chat version).
+	local function getSendChannels()
+		local list = {}
+		local folder = TextChatService:FindFirstChild("TextChannels")
+		if not folder then
+			return list
+		end
+		local general = folder:FindFirstChild("RBXGeneral")
+		if general and general:IsA("TextChannel") then
+			table.insert(list, general)
+		end
+		-- games with custom channels: any normal channel this player is allowed to send in
+		for _, ch in ipairs(folder:GetChildren()) do
+			if ch:IsA("TextChannel") and ch ~= general then
+				local n = ch.Name
+				local special = string.sub(n, 1, 7) == "RBXTeam" or string.sub(n, 1, 10) == "RBXWhisper" or string.sub(n, 1, 9) == "RBXSystem"
+				if not special then
+					local src = ch:FindFirstChild(localPlayer.Name)
+					if src and src:IsA("TextSource") and src.CanSend then
+						table.insert(list, ch)
+					end
+				end
+			end
+		end
+		return list
+	end
+
+	local function trySend(raw)
+		local events = ReplicatedStorage:FindFirstChild("DefaultChatSystemChatEvents")
+		local say = events and events:FindFirstChild("SayMessageRequest")
+		local legacyOk = say ~= nil and say:IsA("RemoteEvent")
+
+		local function sendLegacy()
+			if string.sub(raw, 1, 1) ~= "/" then
+				table.insert(pendingOwn, raw)
+				if #pendingOwn > 10 then
+					table.remove(pendingOwn, 1)
+				end
+			end
+			local ok = pcall(function()
+				say:FireServer(raw, "All")
+			end)
+			return ok
+		end
+
+		if IS_LEGACY and legacyOk then
+			return sendLegacy()
+		end
+
+		for _, ch in ipairs(getSendChannels()) do
+			local ok = pcall(function()
+				ch:SendAsync(raw)
+			end)
+			if ok then
+				return true
+			end
+		end
+
+		if legacyOk then
+			return sendLegacy()
+		end
+		return false
+	end
+
+	local function sendCurrentText()
+		local raw = inputBox.Text
+		if raw == "" or raw:match("^%s*$") then
+			return
+		end
+		inputBox.Text = ""
+
+		if handleLocalCommand(raw) then
+			return
+		end
+
+		task.spawn(function()
+			local sent = trySend(raw)
+			if not sent then
+				-- chat may still be loading: keep trying for a few seconds
+				for _ = 1, 12 do
+					task.wait(0.25)
+					sent = trySend(raw)
+					if sent then
+						break
+					end
+				end
+			end
+			if not sent then
+				appendMessage("SYS", "Message not sent: no chat system found in this game.", Color3.fromRGB(255, 110, 110))
+			end
+		end)
+	end
+
+	inputBox.FocusLost:Connect(function(enterPressed: boolean)
+		if enterPressed then
+			sendCurrentText()
+		end
+	end)
+
+	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
+		-- Not checking gameProcessed: Roblox's own chat script also listens for "/" and would block us.
+		if UserInputService:GetFocusedTextBox() then
+			return
+		end
+		if input.KeyCode == Enum.KeyCode.Slash then
+			if not chatVisible then
+				pcall(function()
+					StarterGui:SetCore("ChatActive", true)
+				end)
+				setChatVisible(true)
+			end
+			task.defer(function()
+				inputBox:CaptureFocus()
+			end)
+		end
+	end)
+
+	appendMessage("", "Chat '/?' or '/help' for a list of chat commands.", Color3.fromRGB(255, 255, 255))
+
+	local WHITE = Color3.fromRGB(255, 255, 255)
+	local RED = Color3.fromRGB(255, 110, 110)
+	local SYS_BLUE = Color3.fromRGB(140, 220, 255)
+
+	-- Built from char codes so the file contains no HTML-entity text (some loaders decode those and break the script)
+	local AMP = string.char(38)
+	local function unescapeText(text: string): string
+		text = string.gsub(text, AMP .. "lt;", string.char(60))
+		text = string.gsub(text, AMP .. "gt;", string.char(62))
+		text = string.gsub(text, AMP .. "quot;", string.char(34))
+		text = string.gsub(text, AMP .. "apos;", string.char(39))
+		text = string.gsub(text, AMP .. "amp;", AMP)
+		return text
+	end
+
+	local chatHooked = false
+
+	-- Legacy chat receiver: runs in every game, and simply finds nothing if the game doesn't use legacy chat.
+	do
+		task.spawn(function()
+			local events = ReplicatedStorage:WaitForChild("DefaultChatSystemChatEvents", IS_LEGACY and 15 or 5)
+			if not events then
+				return
+			end
+			chatHooked = true
+
+			local textById = {}
+			local debugShown = 0
+
+			-- OnNewMessage often carries the text before the "done filtering" event does
+			task.spawn(function()
+				local onNew = events:WaitForChild("OnNewMessage", 15)
+				if onNew and onNew:IsA("RemoteEvent") then
+					onNew.OnClientEvent:Connect(function(data)
+						if type(data) == "table" and data.ID ~= nil and type(data.Message) == "string" and data.Message ~= "" then
+							textById[data.ID] = data.Message
+						end
+					end)
+				end
+			end)
+
+			task.spawn(function()
+				local onMessage = events:WaitForChild("OnMessageDoneFiltering", 15)
+				if not (onMessage and onMessage:IsA("RemoteEvent")) then
+					appendMessage("SYS", "OnMessageDoneFiltering not found.", RED)
+					return
+				end
+				onMessage.OnClientEvent:Connect(function(data)
+					if type(data) ~= "table" then
+						return
+					end
+
+					local sender: Player? = nil
+					local senderId = data.SpeakerUserId
+					if type(senderId) == "number" and senderId > 0 then
+						sender = Players:GetPlayerByUserId(senderId)
+					end
+					if not sender and type(data.FromSpeaker) == "string" then
+						local found = Players:FindFirstChild(data.FromSpeaker)
+						if found and found:IsA("Player") then
+							sender = found
+						end
+					end
+
+					local userId = sender and sender.UserId or senderId
+					if type(userId) == "number" and mutedUserIds[userId] then
+						return
+					end
+
+					local isMe = sender ~= nil and sender == localPlayer
+
+					-- 1) the normal field, 2) other common field names, 3) text cached from OnNewMessage
+					local text = ""
+					if type(data.Message) == "string" then
+						text = data.Message
+					end
+					if text == "" then
+						for _, key in ipairs({ "Text", "Content", "Msg" }) do
+							local v = data[key]
+							if type(v) == "string" and v ~= "" then
+								text = v
+								break
+							end
+						end
+					end
+					if text == "" and data.ID ~= nil and textById[data.ID] then
+						text = textById[data.ID]
+					end
+					if data.ID ~= nil then
+						textById[data.ID] = nil
+					end
+					text = unescapeText(text)
+
+					-- 4) for your own messages, fall back to what you typed
+					if isMe and #pendingOwn > 0 then
+						local typed = table.remove(pendingOwn, 1)
+						if text == "" then
+							text = typed
+						end
+					end
+
+					if text == "" then
+						if debugShown < 3 then
+							debugShown += 1
+							local parts = {}
+							for k, v in pairs(data) do
+								local info = tostring(k) .. "=" .. type(v)
+								if type(v) == "string" then
+									info = info .. "(" .. tostring(#v) .. ")"
+								end
+								table.insert(parts, info)
+							end
+							appendMessage("SYS", "Empty message from " .. tostring(data.FromSpeaker) .. " fields: " .. table.concat(parts, ", "), RED)
+						end
+						return
+					end
+
+					local name = sender and sender.DisplayName or tostring(data.FromSpeaker or "")
+					local channel = data.OriginalChannel
+
+					local prefix = name
+					if type(channel) == "string" and channel ~= "All" and channel ~= "System" then
+						prefix = "[" .. channel .. "] " .. name
+					end
+
+					appendMessage(prefix, text, getPlayerNameColor(type(userId) == "number" and userId or nil))
+
+					if sender and (channel == nil or channel == "All") then
+						showPixelBubble(sender, text, WHITE)
+					end
+				end)
+			end)
+
+			task.spawn(function()
+				local onSystem = events:WaitForChild("OnNewSystemMessage", 15)
+				if not (onSystem and onSystem:IsA("RemoteEvent")) then
+					return
+				end
+				onSystem.OnClientEvent:Connect(function(data)
+					if type(data) ~= "table" or type(data.Message) ~= "string" then
+						return
+					end
+					local color = SYS_BLUE
+					local extra = data.ExtraData
+					if type(extra) == "table" and typeof(extra.ChatColor) == "Color3" then
+						color = extra.ChatColor
+					end
+					appendMessage("", unescapeText(data.Message), color)
+				end)
+			end)
+		end)
+	end
+
+	-- New chat (TextChatService): listen to EVERY channel, including channels created later.
+	local hookedChannels = setmetatable({}, { __mode = "k" })
+
+	local function hookChannel(channel)
+		if hookedChannels[channel] or not channel:IsA("TextChannel") then
+			return
+		end
+		hookedChannels[channel] = true
+
+		channel.MessageReceived:Connect(function(textChatMessage)
+			local text = unescapeText(textChatMessage.Text)
+			if text == "" then
+				return
+			end
+
+			local displayName = ""
+			local lineColor = Color3.fromRGB(240, 240, 240)
+			local source = textChatMessage.TextSource
+
+			if source then
+				local senderId = source.UserId
+				if mutedUserIds[senderId] then
+					return
+				end
+				lineColor = getPlayerNameColor(senderId)
+				local sender = Players:GetPlayerByUserId(senderId)
+				if sender then
+					displayName = sender.DisplayName
+					if channel.Name == "RBXGeneral" then
+						showPixelBubble(sender, text, WHITE)
+					end
+				else
+					displayName = source.Name
+				end
+				if channel.Name ~= "RBXGeneral" then
+					displayName = "[" .. (string.gsub(channel.Name, "^RBX", "")) .. "] " .. displayName
+				end
+			else
+				lineColor = SYS_BLUE
+			end
+
+			appendMessage(displayName, text, lineColor)
+		end)
+	end
+
+	task.spawn(function()
+		local folder = TextChatService:WaitForChild("TextChannels", IS_LEGACY and 3 or 15)
+		if not folder then
+			return
+		end
+		chatHooked = true
+		for _, ch in ipairs(folder:GetChildren()) do
+			hookChannel(ch)
+		end
+		folder.ChildAdded:Connect(hookChannel)
+	end)
+
+	-- Tell the player (once) if this game has no chat system the script can read
+	task.delay(20, function()
+		if not chatHooked then
+			appendMessage("SYS", "No supported chat system found (this game may use a custom chat).", RED)
+		end
+	end)
+
+	-- Roblox's regular chat button now shows/hides this window.
+	-- Roblox's chat stays enabled (so its button exists) but its own window is kept hidden.
+	-- Keep Roblox's default chat UI permanently hidden, in BOTH chat systems (legacy and TextChatService).
+	-- Each thing is locked: if the game (or Roblox) turns it back on, it is switched off again instantly.
+	local lockedOff = setmetatable({}, { __mode = "k" })
+
+	local function lockOff(inst)
+		if lockedOff[inst] then
+			return
+		end
+		lockedOff[inst] = true
+		if inst.Enabled then
+			inst.Enabled = false
+		end
+		inst:GetPropertyChangedSignal("Enabled"):Connect(function()
+			if inst.Enabled then
+				inst.Enabled = false
+			end
+		end)
+	end
+
+	local DEFAULT_CHAT_CONFIGS = {
+		BubbleChatConfiguration = true,
+		ChatWindowConfiguration = true,
+		ChatInputBarConfiguration = true,
+	}
+
+	local function hideDefaultChatWindow()
+		-- legacy chat window
+		local gui = playerGui:FindFirstChild("Chat")
+		if gui and gui:IsA("ScreenGui") then
+			lockOff(gui)
+		end
+		-- new chat window, input bar and bubbles
+		for name in pairs(DEFAULT_CHAT_CONFIGS) do
+			local cfg = TextChatService:FindFirstChild(name)
+			if cfg then
+				lockOff(cfg)
+			end
+		end
+	end
+
+	-- catch them the moment they are created (so they never flash on screen)
+	playerGui.ChildAdded:Connect(function(child)
+		if child.Name == "Chat" and child:IsA("ScreenGui") then
+			lockOff(child)
+		end
+	end)
+	TextChatService.ChildAdded:Connect(function(child)
+		if DEFAULT_CHAT_CONFIGS[child.Name] then
+			lockOff(child)
+		end
+	end)
+	hideDefaultChatWindow()
+
+	-- Several signals decide if chat is "on". A signal only counts once it has been seen "on" at least once,
+	-- so a signal that doesn't work in this game can never hide the window by mistake.
+	local seenActive = false
+	local seenFrameVisible = false
+
+	local function getLegacyFrame()
+		if not IS_LEGACY then
+			return nil
+		end
+		local gui = playerGui:FindFirstChild("Chat")
+		if not gui then
+			return nil
+		end
+		local frame = gui:FindFirstChild("Frame")
+		if frame and frame:IsA("GuiObject") then
+			return frame
+		end
+		return gui:FindFirstChildOfClass("Frame")
+	end
+
+	local function readChatOn()
+		-- 1) Roblox chat enabled at all?
+		local coreOk, coreOn = pcall(function()
+			return StarterGui:GetCoreGuiEnabled(Enum.CoreGuiType.Chat)
+		end)
+		if coreOk and coreOn == false then
+			return false
+		end
+
+		-- 2) the chat window toggle (what the chat button flips)
+		local ok, active = pcall(function()
+			return StarterGui:GetCore("ChatActive")
+		end)
+		if ok and type(active) == "boolean" then
+			if active then
+				seenActive = true
+			elseif seenActive then
+				return false
+			end
+		end
+
+		-- 3) legacy chat: the real chat window frame (hidden when chat is turned off)
+		local frame = getLegacyFrame()
+		if frame then
+			if frame.Visible then
+				seenFrameVisible = true
+			elseif seenFrameVisible then
+				return false
+			end
+		end
+
+		return true
+	end
+
+	task.spawn(function()
+		-- Turn Roblox chat on (retry, CoreGui may not be ready yet)
+		for _ = 1, 20 do
+			local ok = pcall(function()
+				StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Chat, true)
+				StarterGui:SetCore("ChatActive", true)
+			end)
+			if ok then
+				break
+			end
+			task.wait(0.5)
+		end
+
+		if IS_LEGACY then
+			playerGui:WaitForChild("Chat", 15)
+			pcall(function()
+				game:GetService("Chat").BubbleChatEnabled = false
+			end)
+		else
+			TextChatService:WaitForChild("ChatWindowConfiguration", 15)
+		end
+		hideDefaultChatWindow()
+
+		task.wait(1)
+
+		while true do
+			task.wait(0.1)
+			hideDefaultChatWindow()
+			local on = readChatOn()
+			if on ~= chatVisible then
+				setChatVisible(on)
+			end
+		end
+	end)
+
+	loaded("Chat")
+end
+
+-- ========== PART 2: OVERHEAD HEALTH BARS ==========
+local function runHealthBars()
+	local Players = game:GetService("Players")
+	local ReplicatedStorage = game:GetService("ReplicatedStorage")
+	local Workspace = game:GetService("Workspace")
+	local StarterGui = game:GetService("StarterGui")
+	local GuiService = game:GetService("GuiService")
+
+	-- Shows a Roblox notification (and prints) so you can see what the script is doing
+	local function notify(text)
+		print("[HealthBar] " .. text)
+		pcall(function()
+			StarterGui:SetCore("SendNotification", { Title = "Health bars", Text = text, Duration = 6 })
+		end)
+	end
+
+	-- Find the health bar GUI in ReplicatedStorage (name containing "health")
+	local function findTemplate()
+		local exact = nil
+		local screenMatch = nil
+		local anyMatch = nil
+		for _, d in ipairs(ReplicatedStorage:GetDescendants()) do
+			local n = string.lower(d.Name)
+			if string.find(n, "health", 1, true) then
+				local isGui = d:IsA("LayerCollector") or d:IsA("GuiObject") or d:IsA("Folder")
+				if isGui then
+					if not exact and (n == "health" or n == "healthbar") then
+						exact = d
+					elseif not screenMatch and (d:IsA("ScreenGui") or d:IsA("BillboardGui")) then
+						screenMatch = d
+					elseif not anyMatch then
+						anyMatch = d
+					end
+				end
+			end
+		end
+		return exact or screenMatch or anyMatch
+	end
+
+	local template = findTemplate()
+	local waited = 0
+	while not template and waited < 10 do
+		task.wait(0.5)
+		waited += 0.5
+		template = findTemplate()
+	end
+
+	if not template then
+		local names = {}
+		for _, child in ipairs(ReplicatedStorage:GetChildren()) do
+			if #names < 10 then
+				table.insert(names, child.Name)
+			end
+		end
+		notify("No GUI with 'health' in its name found in ReplicatedStorage. It contains: " .. table.concat(names, ", "))
+		return
+	end
+
+	-- Games can mark things as not clonable (Archivable = false), which makes :Clone() return nothing
+	pcall(function()
+		template.Archivable = true
+	end)
+	for _, d in ipairs(template:GetDescendants()) do
+		pcall(function()
+			d.Archivable = true
+		end)
+	end
+
+	-- Which part of the bar is the "fill" (the yellow part that shrinks as health drops)?
+	local function isVisibleBar(d)
+		return d:IsA("GuiObject") and not d:IsA("TextLabel") and not d:IsA("TextButton") and d.BackgroundTransparency < 1
+	end
+
+	local function findFill(root)
+		-- 0) "Meter": the yellow bar whose width (Size X) is the health (returns true = Meter mode)
+		for _, d in ipairs(root:GetDescendants()) do
+			if d:IsA("GuiObject") and string.lower(d.Name) == "meter" then
+				return d, true
+			end
+		end
+		-- 1) something named "fill"
+		for _, d in ipairs(root:GetDescendants()) do
+			if d:IsA("GuiObject") and string.find(string.lower(d.Name), "fill", 1, true) then
+				return d
+			end
+		end
+		-- 2) a visible bar sitting inside another visible bar (the fill inside its background)
+		for _, d in ipairs(root:GetDescendants()) do
+			if isVisibleBar(d) and d.Parent and isVisibleBar(d.Parent) then
+				return d
+			end
+		end
+		-- 3) two visible bars side by side (background + fill): the one drawn on top is the fill
+		for _, d in ipairs(root:GetDescendants()) do
+			if isVisibleBar(d) and d.Parent then
+				local best = nil
+				local count = 0
+				for _, sib in ipairs(d.Parent:GetChildren()) do
+					if isVisibleBar(sib) then
+						count += 1
+						if not best or sib.ZIndex >= best.ZIndex then
+							best = sib
+						end
+					end
+				end
+				if count >= 2 then
+					return best
+				end
+			end
+		end
+		return nil
+	end
+
+	-- The "100/100" text
+	local function findText(root)
+		-- "Ah" is the health text label: it is always replaced with "current/max"
+		for _, d in ipairs(root:GetDescendants()) do
+			if (d:IsA("TextLabel") or d:IsA("TextButton")) and string.lower(d.Name) == "ah" then
+				return d, false
+			end
+		end
+		local fallback = nil
+		local only = nil
+		local count = 0
+		for _, d in ipairs(root:GetDescendants()) do
+			if d:IsA("TextLabel") or d:IsA("TextButton") then
+				count += 1
+				only = d
+				if string.find(d.Text, "%d+%s*/%s*%d+") then
+					return d, true
+				end
+				if not fallback then
+					local n = string.lower(d.Name)
+					if string.find(n, "health", 1, true) or string.find(n, "hp", 1, true) or string.find(n, "amount", 1, true) or string.find(n, "value", 1, true) then
+						fallback = d
+					end
+				end
+			end
+		end
+		if fallback then
+			return fallback, false
+		end
+		if count == 1 then
+			return only, false
+		end
+		return nil, false
+	end
+
+	-- Some games don't keep real health on the Humanoid (e.g. MaxHealth is infinite, or Health is always 0)
+	-- and track HP themselves in an attribute or a NumberValue. Look for the usual names.
+	local CUR_NAMES = { "health", "hp", "currenthealth", "currenthp", "curhp" }
+	local MAX_NAMES = { "maxhealth", "maxhp" }
+
+	local function findCustomValue(names, holders)
+		for _, holder in ipairs(holders) do
+			for _, name in ipairs(names) do
+				for attrName, value in pairs(holder:GetAttributes()) do
+					if type(value) == "number" and string.lower(attrName) == name then
+						return value
+					end
+				end
+				for _, child in ipairs(holder:GetChildren()) do
+					if (child:IsA("NumberValue") or child:IsA("IntValue")) and string.lower(child.Name) == name then
+						return child.Value
+					end
+				end
+			end
+		end
+		return nil
+	end
+
+	-- In this game the bar works like HP using dodges: Dodges = current (left), StarterDodges = max (right).
+	local function readDodges(character)
+		local dodges = character:FindFirstChild("Dodges")
+		local starter = character:FindFirstChild("StarterDodges")
+		if dodges and starter and dodges:IsA("ValueBase") and starter:IsA("ValueBase") then
+			local d, m = dodges.Value, starter.Value
+			if type(d) == "number" and type(m) == "number" then
+				return d, m
+			end
+		end
+		return nil, nil
+	end
+
+	local function readHealth(humanoid, character, player)
+		-- While there are dodges left the bar shows dodges. At 0 dodges it goes back to the regular health look.
+		local dodgeCur, dodgeMax = readDodges(character)
+		if dodgeCur and dodgeCur > 0 then
+			return dodgeCur, dodgeMax
+		end
+
+		local cur, max = humanoid.Health, humanoid.MaxHealth
+		local bad = (max ~= max) or max == math.huge or max > 1000000 or max <= 0
+		if bad then
+			local holders = { humanoid, character }
+			if player then
+				table.insert(holders, player)
+			end
+			local c2 = findCustomValue(CUR_NAMES, holders)
+			local m2 = findCustomValue(MAX_NAMES, holders)
+			if c2 and m2 and m2 > 0 then
+				return c2, m2
+			end
+			return 1, 1 -- unknown health: show a full bar rather than an empty one
+		end
+		return cur, max
+	end
+
+	local function bindHealth(fill, inverted, textLabel, textHasNumbers, humanoid, character, player)
+		local origSize = fill and fill.Size
+		local origPos = fill and fill.Position
+		local anchorX = fill and fill.AnchorPoint.X or 0
+		local origText = textLabel and textLabel.Text
+
+		local function update()
+			local cur, max = readHealth(humanoid, character, player)
+			local frac = math.clamp(cur / math.max(max, 1e-6), 0, 1)
+
+			if fill and inverted then
+				-- Meter: its width (Size X) IS the health. Full width at full health, shrinking as health drops.
+				-- Only Size X changes; anchor and position stay exactly as they were.
+				local sx, ox = origSize.X.Scale, origSize.X.Offset
+				if sx == 0 and ox == 0 then
+					sx = 1
+				end
+				fill.Size = UDim2.new(sx * frac, ox * frac, origSize.Y.Scale, origSize.Y.Offset)
+			elseif fill then
+				-- shrink the bar while keeping its left edge in place (full health = exactly the original size)
+				local sx, ox = origSize.X.Scale, origSize.X.Offset
+				fill.Size = UDim2.new(sx * frac, ox * frac, origSize.Y.Scale, origSize.Y.Offset)
+				fill.Position = UDim2.new(
+					origPos.X.Scale + anchorX * (sx * frac - sx),
+					origPos.X.Offset + anchorX * (ox * frac - ox),
+					origPos.Y.Scale,
+					origPos.Y.Offset
+				)
+			end
+
+			if textLabel then
+				local shown = tostring(math.floor(cur + 0.5)) .. "/" .. tostring(math.floor(max + 0.5))
+				if textHasNumbers then
+					textLabel.Text = (string.gsub(origText, "%d+%s*/%s*%d+", shown, 1))
+				else
+					textLabel.Text = shown
+				end
+			end
+		end
+
+		humanoid.HealthChanged:Connect(update)
+		humanoid:GetPropertyChangedSignal("MaxHealth"):Connect(update)
+		for _, name in ipairs({ "Dodges", "StarterDodges" }) do
+			local v = character:FindFirstChild(name)
+			if v and v:IsA("ValueBase") then
+				v.Changed:Connect(update)
+			end
+		end
+		update()
+
+		-- games that track HP themselves don't fire HealthChanged, so also refresh a few times a second
+		task.spawn(function()
+			while humanoid.Parent do
+				task.wait(0.1)
+				update()
+			end
+		end)
+	end
+
+	-- make the bar and the text follow this character's health
+	local function finish(root, character, player, how)
+		local humanoid = character:FindFirstChildOfClass("Humanoid") or character:WaitForChild("Humanoid", 10)
+		local fill, inverted = findFill(root)
+		local textLabel, textHasNumbers = findText(root)
+		if humanoid and (fill or textLabel) then
+			bindHealth(fill, inverted == true, textLabel, textHasNumbers, humanoid, character, player)
+		end
+	end
+
+	-- ScreenGui path: a ScreenGui can't sit on a part, so its contents go into a BillboardGui.
+	-- Parts keep every original property; the whole thing is only scaled down evenly if it is wider than MAX_WIDTH.
+	local MAX_WIDTH = 200
+
+	local function buildFromScreenGui(clone, head)
+		local billboard = Instance.new("BillboardGui")
+		billboard.Name = "HealthBillboard"
+		billboard.Adornee = head
+		billboard.Size = UDim2.fromOffset(200, 50)
+		billboard.StudsOffset = Vector3.new(0, 3, 0)
+		billboard.AlwaysOnTop = true
+		billboard.MaxDistance = 150
+		billboard.ResetOnSpawn = false
+		billboard.ClipsDescendants = false
+
+		local camera = Workspace.CurrentCamera
+		local viewport = camera and camera.ViewportSize or Vector2.new(1280, 720)
+		local insetTL, insetBR = Vector2.new(0, 0), Vector2.new(0, 0)
+		if template:IsA("ScreenGui") and not template.IgnoreGuiInset then
+			local okInset, a, b = pcall(function()
+				return GuiService:GetGuiInset()
+			end)
+			if okInset and a then
+				insetTL = a
+				insetBR = b or insetBR
+			end
+		end
+		local area = Vector2.new(viewport.X - insetTL.X - insetBR.X, viewport.Y - insetTL.Y - insetBR.Y)
+
+		local minL, minT, maxR, maxB = math.huge, math.huge, -math.huge, -math.huge
+		local found = false
+		for _, child in ipairs(clone:GetChildren()) do
+			if child:IsA("GuiObject") then
+				local w = child.Size.X.Scale * area.X + child.Size.X.Offset
+				local h = child.Size.Y.Scale * area.Y + child.Size.Y.Offset
+				if w > 0 and h > 0 then
+					local left = child.Position.X.Scale * area.X + child.Position.X.Offset - child.AnchorPoint.X * w
+					local top = child.Position.Y.Scale * area.Y + child.Position.Y.Offset - child.AnchorPoint.Y * h
+					minL = math.min(minL, left)
+					minT = math.min(minT, top)
+					maxR = math.max(maxR, left + w)
+					maxB = math.max(maxB, top + h)
+					found = true
+				end
+			end
+		end
+
+		if found then
+			local width = math.max(1, maxR - minL)
+			local height = math.max(1, maxB - minT)
+			local k = math.min(1, MAX_WIDTH / width)
+			billboard.Size = UDim2.fromOffset(width * k, height * k)
+
+			local holder = Instance.new("Frame")
+			holder.Name = "Holder"
+			holder.BackgroundTransparency = 1
+			holder.BorderSizePixel = 0
+			holder.AnchorPoint = Vector2.new(0, 0)
+			holder.Position = UDim2.fromOffset(-minL * k, -minT * k)
+			holder.Size = UDim2.fromOffset(area.X, area.Y)
+			holder.Parent = billboard
+
+			if k < 1 then
+				local uiScale = Instance.new("UIScale")
+				uiScale.Scale = k
+				uiScale.Parent = holder
+			end
+
+			for _, child in ipairs(clone:GetChildren()) do
+				child.Parent = holder
+			end
+		else
+			for _, child in ipairs(clone:GetChildren()) do
+				child.Parent = billboard
+			end
+		end
+		return billboard
+	end
+
+	local function buildBar(player, character, head)
+		local old = head:FindFirstChild("HealthBillboard")
+		if old then
+			old:Destroy()
+		end
+
+		local copy = template:Clone()
+		if not copy then
+			error("could not clone " .. template.Name)
+		end
+
+		-- BillboardGui template: it is made for this, so just clone it straight onto the head as it is
+		if copy:IsA("BillboardGui") then
+			copy.Name = "HealthBillboard"
+			copy.Adornee = head
+			copy.Parent = head
+			finish(copy, character, player, "put straight on the head")
+			return
+		end
+
+		-- anything else (ScreenGui, Frame...): convert it
+		local clone = copy
+		if copy:IsA("GuiObject") then
+			clone = Instance.new("Folder")
+			copy.Parent = clone
+		end
+
+		-- scripts are not copied here (they would run once per player and fight each other)
+		for _, d in ipairs(clone:GetDescendants()) do
+			if d:IsA("LuaSourceContainer") then
+				d:Destroy()
+			end
+		end
+
+		local billboard = buildFromScreenGui(clone, head)
+		clone:Destroy()
+		billboard.Parent = head
+		finish(billboard, character, player, "converted to a BillboardGui")
+	end
+
+	local function attachInner(player, character)
+		local head = character:WaitForChild("Head", 10)
+		if not head then
+			return
+		end
+
+		-- A Sans that starts with 0 Dodges and 0 StarterDodges gets no health bar...
+		local starterV = character:WaitForChild("StarterDodges", 3)
+		local dodgesV = starterV and character:WaitForChild("Dodges", 3)
+		if starterV and dodgesV and dodgesV:IsA("ValueBase") and starterV:IsA("ValueBase") then
+			task.wait(0.3) -- let the game finish setting its starting values
+			if dodgesV.Value == 0 and starterV.Value == 0 then
+				print("[HealthBar] no bar yet for " .. player.Name .. " (0 Dodges and 0 StarterDodges)")
+				-- ...unless the game gives this character real dodges later (e.g. once it becomes Sans): then the bar is added.
+				local added = false
+				local function check()
+					if added or not head.Parent then
+						return
+					end
+					if dodgesV.Value > 0 or starterV.Value > 0 then
+						added = true
+						local ok, err = pcall(buildBar, player, character, head)
+						if not ok then
+							warn("[HealthBar] " .. tostring(err))
+						end
+					end
+				end
+				dodgesV.Changed:Connect(check)
+				starterV.Changed:Connect(check)
+				return
+			end
+		end
+
+		buildBar(player, character, head)
+	end
+
+	local failedOnce = false
+	local function attach(player, character)
+		local ok, err = pcall(attachInner, player, character)
+		if not ok then
+			warn("[HealthBar] " .. tostring(err))
+			if not failedOnce then
+				failedOnce = true
+				notify("Error: " .. tostring(err))
+			end
+		end
+	end
+
+	-- Hide Roblox's regular health bar on every player (and keep it hidden if the game changes it back)
+	local function hideRegularHealthBar(character)
+		local humanoid = character:FindFirstChildOfClass("Humanoid") or character:WaitForChild("Humanoid", 10)
+		if not humanoid then
+			return
+		end
+		humanoid.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+		humanoid:GetPropertyChangedSignal("HealthDisplayType"):Connect(function()
+			if humanoid.HealthDisplayType ~= Enum.HumanoidHealthDisplayType.AlwaysOff then
+				humanoid.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+			end
+		end)
+	end
+
+	local function onPlayer(player)
+		player.CharacterAdded:Connect(function(character)
+			task.spawn(hideRegularHealthBar, character)
+			task.spawn(attach, player, character)
+		end)
+		if player.Character then
+			task.spawn(hideRegularHealthBar, player.Character)
+			task.spawn(attach, player, player.Character)
+		end
+	end
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		onPlayer(player)
+	end
+	Players.PlayerAdded:Connect(onPlayer)
+
+	loaded("Health Bars")
+end
+
+-- ========== PART 3: OLD LOBBY MUSIC (your own audio files) ==========
+local function runLobbyMusic()
+	local RunService = game:GetService("RunService")
+	local SoundService = game:GetService("SoundService")
+
+	-- Change to "Delta/Workspace/DeltaCustom/DeltaMusic" if your client root is above "Delta"
+	local FOLDER_PATH = "DeltaCustom/DeltaMusic"
+	local TARGET_SOUND_NAME = "LobbyMusic"
+	local MIN_NONZERO_VOLUME = 0.001 -- Lowest practical volume without hitting 0
+
+	local function getPlaylist(): { string }
+		local tracks = {}
+		if not (listfiles and getcustomasset) then
+			warn("Client does not expose listfiles / getcustomasset.")
+			return tracks
+		end
+
+		local ok, files = pcall(listfiles, FOLDER_PATH)
+		if not ok or type(files) ~= "table" then
+			warn("Could not read folder:", FOLDER_PATH)
+			return tracks
+		end
+
+		for _, filePath in ipairs(files) do
+			local lower = filePath:lower()
+			if not lower:match("%.json$") and not lower:match("_config") then
+				table.insert(tracks, filePath)
+			end
+		end
+
+		table.sort(tracks)
+		return tracks
+	end
+
+	local playlist = getPlaylist()
+	if #playlist == 0 then
+		warn("No audio files found in " .. FOLDER_PATH)
+		return
+	end
+
+	local customSound = Instance.new("Sound")
+	customSound.Name = "DeltaCustomLobbyMusic"
+	customSound.Volume = 0.8
+	customSound.Looped = (#playlist == 1)
+	customSound.Parent = SoundService
+
+	local trackIndex = 1
+	local trackedLobbySounds: { [Sound]: boolean } = {}
+
+	local function loadCurrentTrack()
+		local filePath = playlist[trackIndex]
+		local ok, assetId = pcall(getcustomasset, filePath)
+		if ok and assetId and assetId ~= "" then
+			customSound.SoundId = assetId
+		else
+			warn("Failed to load track:", filePath)
+		end
+	end
+
+	local function isAnyLobbyMusicActive(): boolean
+		for lobbySound in pairs(trackedLobbySounds) do
+			-- Must still be inside the game DataModel, playing, and not faded to 0
+			if lobbySound:IsDescendantOf(game) and lobbySound.IsPlaying and lobbySound.Volume > 0 then
+				return true
+			end
+		end
+		return false
+	end
+
+	customSound.Ended:Connect(function()
+		if #playlist > 1 then
+			trackIndex += 1
+			if trackIndex > #playlist then
+				trackIndex = 1
+			end
+			loadCurrentTrack()
+			if isAnyLobbyMusicActive() then
+				customSound:Play()
+			end
+		end
+	end)
+
+	loadCurrentTrack()
+
+	local function registerLobbySound(instance: Instance)
+		if instance:IsA("Sound") and instance.Name == TARGET_SOUND_NAME then
+			trackedLobbySounds[instance] = true
+		end
+	end
+
+	for _, descendant in ipairs(game:GetDescendants()) do
+		registerLobbySound(descendant)
+	end
+
+	game.DescendantAdded:Connect(registerLobbySound)
+
+	-- Continuously sync playback and volume lock every frame
+	RunService.Heartbeat:Connect(function()
+		local lobbyActive = false
+
+		for lobbySound in pairs(trackedLobbySounds) do
+			if not lobbySound.Parent then
+				-- Clean up destroyed/unparented sounds
+				if not lobbySound:IsDescendantOf(game) then
+					trackedLobbySounds[lobbySound] = nil
+				end
+			elseif lobbySound:IsDescendantOf(game) and lobbySound.IsPlaying and lobbySound.Volume > 0 then
+				lobbyActive = true
+				if lobbySound.Volume > MIN_NONZERO_VOLUME then
+					lobbySound.Volume = MIN_NONZERO_VOLUME
+				end
+			end
+		end
+
+		if lobbyActive then
+			if not customSound.IsPlaying then
+				customSound:Resume()
+				if not customSound.IsPlaying then
+					customSound:Play()
+				end
+			end
+		else
+			if customSound.IsPlaying then
+				customSound:Pause()
+			end
+		end
+	end)
+
+	loaded("OldLobby Music")
+end
+
+-- ========== PART 4: MUSIC REPLACER (Megalovania) ==========
+local function runMusicReplacer()
+	local SoundService = game:GetService("SoundService")
+	local RunService = game:GetService("RunService")
+
+	local TARGET_MUSIC_ID = "rbxassetid://9719833340"
+	local REPLACEMENT_SOUND_ID = "rbxassetid://136438088630687"
+	local DUCKED_VOLUME = 0.001
+
+	local replacementSound = Instance.new("Sound")
+	replacementSound.Name = "MegalovaniaRared"
+	replacementSound.SoundId = REPLACEMENT_SOUND_ID
+	replacementSound.Volume = 0.5
+	replacementSound.Looped = true
+	replacementSound.RollOffMode = Enum.RollOffMode.Linear
+	replacementSound.Parent = SoundService
+
+	local trackedSounds = {}
+
+	local function isMusicActivelyPlaying(musicSound: Sound): boolean
+		if not musicSound or not musicSound.Parent then
+			return false
+		end
+		if musicSound.SoundId ~= TARGET_MUSIC_ID then
+			return false
+		end
+		if not musicSound.IsPlaying or not musicSound.Playing then
+			return false
+		end
+		-- If non-looped and at or past the end, treat as stopped
+		if not musicSound.Looped and musicSound.TimeLength > 0 and musicSound.TimePosition >= musicSound.TimeLength - 0.05 then
+			return false
+		end
+		return true
+	end
+
+	local function stopReplacement()
+		if replacementSound.IsPlaying or replacementSound.Playing then
+			replacementSound:Stop()
+		end
+	end
+
+	local function startReplacement()
+		if not replacementSound.IsLoaded then
+			replacementSound.Loaded:Wait()
+		end
+		if not replacementSound.IsPlaying then
+			replacementSound:Play()
+		end
+	end
+
+	local function syncAllMusic()
+		local anyPlaying = false
+
+		for sound in pairs(trackedSounds) do
+			if not sound or not sound.Parent then
+				trackedSounds[sound] = nil
+			else
+				if isMusicActivelyPlaying(sound) then
+					anyPlaying = true
+					if sound.Volume ~= DUCKED_VOLUME then
+						sound.Volume = DUCKED_VOLUME
+					end
+				end
+			end
+		end
+
+		if anyPlaying then
+			startReplacement()
+		else
+			stopReplacement()
+		end
+	end
+
+	local function hookMusicSound(instance: Instance)
+		if not instance:IsA("Sound") or instance.Name ~= "Music" then
+			return
+		end
+		if trackedSounds[instance] then
+			return
+		end
+
+		trackedSounds[instance] = true
+
+		instance:GetPropertyChangedSignal("IsPlaying"):Connect(syncAllMusic)
+		instance:GetPropertyChangedSignal("Playing"):Connect(syncAllMusic)
+		instance:GetPropertyChangedSignal("SoundId"):Connect(syncAllMusic)
+		instance:GetPropertyChangedSignal("Looped"):Connect(syncAllMusic)
+		instance.Played:Connect(syncAllMusic)
+		instance.Ended:Connect(syncAllMusic)
+		instance.Stopped:Connect(syncAllMusic)
+		instance.Paused:Connect(syncAllMusic)
+		instance.Destroying:Connect(function()
+			trackedSounds[instance] = nil
+			syncAllMusic()
+		end)
+
+		syncAllMusic()
+	end
+
+	for _, desc in ipairs(game:GetDescendants()) do
+		if desc.Name == "Music" and desc:IsA("Sound") then
+			hookMusicSound(desc)
+		end
+	end
+
+	game.DescendantAdded:Connect(function(desc)
+		if desc.Name == "Music" and desc:IsA("Sound") then
+			hookMusicSound(desc)
+		end
+	end)
+
+	-- Fast check in case a script stops/changes the sound without firing an expected event
+	local elapsed = 0
+	RunService.Heartbeat:Connect(function(dt)
+		elapsed += dt
+		if elapsed >= 0.15 then
+			elapsed = 0
+			syncAllMusic()
+		end
+	end)
+
+	loaded("Music")
+end
+
+task.spawn(runPixelChat)
+task.spawn(runHealthBars)
+task.spawn(runLobbyMusic)
+task.spawn(runMusicReplacer)
