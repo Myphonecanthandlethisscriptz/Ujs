@@ -1494,7 +1494,12 @@ local function runLobbyMusic()
 	game.DescendantAdded:Connect(registerLobbySound)
 
 	-- Continuously sync playback and volume lock every frame
-	RunService.Heartbeat:Connect(function()
+	-- The original is only silenced while the custom music is REALLY playing. If the custom music isn't playing
+	-- (still loading, bad file...) the original gets its volume back, and a stuck track is skipped.
+	local originalVolumes: { [Sound]: number } = {}
+	local stuckFor = 0
+
+	RunService.Heartbeat:Connect(function(dt)
 		local lobbyActive = false
 
 		for lobbySound in pairs(trackedLobbySounds) do
@@ -1502,12 +1507,10 @@ local function runLobbyMusic()
 				-- Clean up destroyed/unparented sounds
 				if not lobbySound:IsDescendantOf(game) then
 					trackedLobbySounds[lobbySound] = nil
+					originalVolumes[lobbySound] = nil
 				end
 			elseif lobbySound:IsDescendantOf(game) and lobbySound.IsPlaying and lobbySound.Volume > 0 then
 				lobbyActive = true
-				if lobbySound.Volume > MIN_NONZERO_VOLUME then
-					lobbySound.Volume = MIN_NONZERO_VOLUME
-				end
 			end
 		end
 
@@ -1518,7 +1521,38 @@ local function runLobbyMusic()
 					customSound:Play()
 				end
 			end
+
+			if customSound.IsPlaying then
+				-- Custom music is playing: now it is safe to silence the original
+				stuckFor = 0
+				for lobbySound in pairs(trackedLobbySounds) do
+					if lobbySound:IsDescendantOf(game) and lobbySound.IsPlaying and lobbySound.Volume > MIN_NONZERO_VOLUME then
+						originalVolumes[lobbySound] = lobbySound.Volume
+						lobbySound.Volume = MIN_NONZERO_VOLUME
+					end
+				end
+			else
+				-- Custom music is not playing: give the original its volume back so there is never silence
+				for lobbySound, volume in pairs(originalVolumes) do
+					if lobbySound.Parent and lobbySound.Volume <= MIN_NONZERO_VOLUME then
+						lobbySound.Volume = volume
+					end
+				end
+				-- If this track never starts (bad file), move on to the next one
+				stuckFor += dt
+				if stuckFor > 4 then
+					stuckFor = 0
+					if #playlist > 1 then
+						trackIndex += 1
+						if trackIndex > #playlist then
+							trackIndex = 1
+						end
+						loadCurrentTrack()
+					end
+				end
+			end
 		else
+			stuckFor = 0
 			if customSound.IsPlaying then
 				customSound:Pause()
 			end
@@ -1571,32 +1605,56 @@ local function runMusicReplacer()
 	end
 
 	local function startReplacement()
-		if not replacementSound.IsLoaded then
-			replacementSound.Loaded:Wait()
-		end
-		if not replacementSound.IsPlaying then
+		-- (no waiting here: if the sound isn't loaded yet it simply starts as soon as it is)
+		if not replacementSound.Playing then
 			replacementSound:Play()
 		end
 	end
 
+	-- Volume each original sound had before it was silenced, so it can be given back
+	local originalVolumes = {}
+
+	local function restoreSound(sound)
+		local volume = originalVolumes[sound]
+		originalVolumes[sound] = nil
+		if volume == nil and sound.Volume == DUCKED_VOLUME then
+			volume = 0.5 -- it was silenced by an earlier run and nothing was remembered
+		end
+		if volume ~= nil and sound.Parent and sound.Volume == DUCKED_VOLUME then
+			sound.Volume = volume
+		end
+	end
+
 	local function syncAllMusic()
-		local anyPlaying = false
+		local playingSounds = {}
 
 		for sound in pairs(trackedSounds) do
 			if not sound or not sound.Parent then
 				trackedSounds[sound] = nil
+				originalVolumes[sound] = nil
+			elseif isMusicActivelyPlaying(sound) then
+				table.insert(playingSounds, sound)
 			else
-				if isMusicActivelyPlaying(sound) then
-					anyPlaying = true
-					if sound.Volume ~= DUCKED_VOLUME then
-						sound.Volume = DUCKED_VOLUME
-					end
-				end
+				-- Not the target music any more (stopped, or the game switched songs): give its volume back
+				restoreSound(sound)
 			end
 		end
 
-		if anyPlaying then
+		if #playingSounds > 0 then
 			startReplacement()
+			-- Only silence the original while the replacement is really playing, so there is never silence
+			if replacementSound.IsLoaded and replacementSound.Playing then
+				for _, sound in ipairs(playingSounds) do
+					if sound.Volume ~= DUCKED_VOLUME then
+						originalVolumes[sound] = sound.Volume
+						sound.Volume = DUCKED_VOLUME
+					end
+				end
+			else
+				for _, sound in ipairs(playingSounds) do
+					restoreSound(sound)
+				end
+			end
 		else
 			stopReplacement()
 		end
