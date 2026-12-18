@@ -2027,6 +2027,9 @@ local function runBubbleChat()
 	    v102.ClipsDescendants = true
 	    v102.TextWrapped = true
 	    v102.TextSize = v_u_14
+	    v102.TextColor3 = Color3.fromRGB(57, 59, 61)
+	    v102.TextTransparency = 0
+	    v102.ZIndex = 2
 	    v102.Text = p100
 	    v102.Visible = false
 	    v102.AutoLocalize = p101
@@ -2138,6 +2141,9 @@ local function runBubbleChat()
 	            local v134 = v133 * 34
 	            tweenGui(v_u_128, { Size = UDim2.new(v132, 0, 0, v134), Position = UDim2.new((1 - v132) / 2, 0, 1, -v134) }, Enum.EasingStyle.Elastic, Enum.EasingDirection.Out, 0.1, function()
 	                -- upvalues: (copy) v_u_129
+	                v_u_129.Visible = true
+	            end)
+	            task.delay(0.35, function()
 	                v_u_129.Visible = true
 	            end)
 	            v_u_64:SetBillboardGuiLOD(v127, p123.Origin)
