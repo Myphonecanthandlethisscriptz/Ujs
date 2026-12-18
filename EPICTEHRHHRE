@@ -65,9 +65,9 @@ local function runPixelChat()
 	local TEXT_SIZE = 15
 	local SHOW_TIMESTAMPS = false
 
-	-- Panel look: pitch black. Raise PANEL_TRANSPARENCY (e.g. 0.4) if you want it see-through.
+	-- Panel look: see-through dark, like the regular Roblox chat. Lower PANEL_TRANSPARENCY for a darker box.
 	local PANEL_COLOR = Color3.fromRGB(0, 0, 0)
-	local PANEL_TRANSPARENCY = 0
+	local PANEL_TRANSPARENCY = 0.6
 
 	local NAME_PALETTE = {
 		Color3.fromRGB(255, 110, 110),
@@ -176,7 +176,7 @@ local function runPixelChat()
 	inputInner.Position = UDim2.fromOffset(6, 6)
 	inputInner.Size = UDim2.new(1, -12, 1, -12)
 	inputInner.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-	inputInner.BackgroundTransparency = 0.42
+	inputInner.BackgroundTransparency = 1
 	inputInner.BorderSizePixel = 0
 	inputInner.Parent = inputBg
 
