@@ -444,9 +444,26 @@ local function runPixelChat()
 		return false
 	end
 
+	-- The old chat rejects messages with odd whitespace (tabs, line breaks, no-break spaces, doubled or trailing spaces).
+	-- The unusual characters are written as byte codes so this file stays plain ASCII.
+	local function cleanMessage(text)
+		text = string.gsub(text, "\194\160", " ")               -- no-break space
+		text = string.gsub(text, "\226\128[\128-\138]", " ")    -- en / em / thin / hair spaces
+		text = string.gsub(text, "\226\128[\168\169\175]", " ")  -- line / paragraph separators, narrow no-break space
+		text = string.gsub(text, "\226\129\159", " ")
+		text = string.gsub(text, "\227\128\128", " ")
+		text = string.gsub(text, "\225\154\128", " ")
+		text = string.gsub(text, "\226\128[\139\140\141]", "")  -- zero width characters
+		text = string.gsub(text, "\239\187\191", "")
+		text = string.gsub(text, "%c", " ")                      -- tabs, line breaks, other control characters
+		text = string.gsub(text, " +", " ")
+		return (string.match(text, "^%s*(.-)%s*$"))
+	end
+
 	local function sendCurrentText()
-		local raw = inputBox.Text
-		if raw == "" or raw:match("^%s*$") then
+		local raw = cleanMessage(inputBox.Text)
+		if raw == "" then
+			inputBox.Text = ""
 			return
 		end
 		inputBox.Text = ""
@@ -505,6 +522,14 @@ local function runPixelChat()
 
 	-- Built from char codes so the file contains no HTML-entity text (some loaders decode those and break the script)
 	local AMP = string.char(38)
+	-- Roblox's old chat sends system messages as {RBX_LOCALIZATION_KEY}key{RBX_LOCALIZATION_DEFAULT}readable text.
+	-- Keep only the readable text.
+	local function stripLocalization(text)
+		text = string.gsub(text, "{RBX_LOCALIZATION_KEY}.-{RBX_LOCALIZATION_DEFAULT}", "")
+		text = string.gsub(text, "{RBX_LOCALIZATION_[%w_]*}", "")
+		return text
+	end
+
 	local function unescapeText(text: string): string
 		text = string.gsub(text, AMP .. "lt;", string.char(60))
 		text = string.gsub(text, AMP .. "gt;", string.char(62))
@@ -642,7 +667,7 @@ local function runPixelChat()
 					if type(extra) == "table" and typeof(extra.ChatColor) == "Color3" then
 						color = extra.ChatColor
 					end
-					appendMessage("", unescapeText(data.Message), color)
+					appendMessage("", stripLocalization(unescapeText(data.Message)), color)
 				end)
 			end)
 		end)
