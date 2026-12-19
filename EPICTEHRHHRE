@@ -1,4 +1,4 @@
--- Pixel chat + overhead health bars + old lobby music + music replacer + bubble chat + black bubbles, in one script.
+-- Pixel chat + overhead health bars + old lobby music + music replacer + bubble chat + black bubbles + reset button, in one script.
 -- The parts run separately: if one fails or exits early (for example the chat is skipped in a blocked game,
 -- the health bars part doesn't find the Health GUI, the bubble chat finds no old-style chat, or the lobby music
 -- part finds no audio files),
@@ -9,14 +9,13 @@ local StarterGui = game:GetService("StarterGui")
 -- Lets the chat part hand each finished message (with its recovered text) to the bubble part
 local ChatBridge = {}
 
--- Shows "<name> (check mark)" as a Roblox notification when a part has finished loading
-local CHECK = string.char(226, 156, 148)
+-- Shows "<name>" as a Roblox notification when a part has finished loading
 local function loaded(name)
 	print("[Loaded] " .. name)
 	task.spawn(function()
 		for _ = 1, 20 do
 			local ok = pcall(function()
-				StarterGui:SetCore("SendNotification", { Title = name .. " " .. CHECK, Text = "Loaded", Duration = 4 })
+				StarterGui:SetCore("SendNotification", { Title = name, Text = "Loaded", Duration = 4 })
 			end)
 			if ok then
 				break
@@ -2438,9 +2437,72 @@ local function runBlackBubbles()
 	loaded("Black Bubbles")
 end
 
+-- ========== PART 7: RESET BUTTON (turns the reset button back on) ==========
+local function runResetButton()
+	local StarterGui = game:GetService("StarterGui")
+	local RunService = game:GetService("RunService")
+	local Players = game:GetService("Players")
+
+	local player = Players.LocalPlayer
+	if not player then
+		return
+	end
+
+	local function coreCall(method, ...)
+		local result
+		for _ = 1, 16 do
+			result = { pcall(StarterGui[method], StarterGui, ...) }
+			if result[1] then
+				break
+			end
+			RunService.Stepped:Wait()
+		end
+		return unpack(result)
+	end
+
+	local function cleanupAndEnable()
+		local playerGui = player:FindFirstChildOfClass("PlayerGui")
+		local guiDisableReset = playerGui and playerGui:FindFirstChild("DisableRESET")
+		if guiDisableReset then
+			guiDisableReset:Destroy()
+		end
+
+		local fuckFolder = player:FindFirstChild("Fuck")
+		local folderDisableReset = fuckFolder and fuckFolder:FindFirstChild("DisableRESET")
+		if folderDisableReset then
+			folderDisableReset:Destroy()
+		end
+
+		coreCall("SetCore", "ResetButtonCallback", true)
+	end
+
+	-- Run now
+	cleanupAndEnable()
+
+	-- Re-apply after every reset/respawn
+	player.CharacterAdded:Connect(function()
+		task.wait(0.25)
+		cleanupAndEnable()
+	end)
+
+	-- Also catch a new DisableRESET if it gets cloned into PlayerGui later
+	local playerGui = player:FindFirstChildOfClass("PlayerGui") or player:WaitForChild("PlayerGui")
+	playerGui.ChildAdded:Connect(function(child)
+		if child.Name == "DisableRESET" then
+			child:Destroy()
+			task.defer(function()
+				coreCall("SetCore", "ResetButtonCallback", true)
+			end)
+		end
+	end)
+
+	loaded("Reset Button")
+end
+
 task.spawn(runPixelChat)
 task.spawn(runHealthBars)
 task.spawn(runLobbyMusic)
 task.spawn(runMusicReplacer)
 task.spawn(runBubbleChat)
 task.spawn(runBlackBubbles)
+task.spawn(runResetButton)
