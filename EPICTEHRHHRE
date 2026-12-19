@@ -1,15 +1,7 @@
--- Pixel chat + overhead health bars + old lobby music + music replacer + bubble chat + black bubbles + reset button, in one script.
--- The parts run separately: if one fails or exits early (for example the chat is skipped in a blocked game,
--- the health bars part doesn't find the Health GUI, the bubble chat finds no old-style chat, or the lobby music
--- part finds no audio files),
--- the others keep running.
-
 local StarterGui = game:GetService("StarterGui")
 
--- Lets the chat part hand each finished message (with its recovered text) to the bubble part
 local ChatBridge = {}
 
--- Shows "<name>" as a Roblox notification when a part has finished loading
 local function loaded(name)
 	print("[Loaded] " .. name)
 	task.spawn(function()
@@ -25,8 +17,7 @@ local function loaded(name)
 	end)
 end
 
--- ========== PART 1: PIXEL CHAT ==========
-local function runPixelChat()
+local function runChat()
 	local Players = game:GetService("Players")
 	local StarterGui = game:GetService("StarterGui")
 	local TextChatService = game:GetService("TextChatService")
@@ -34,12 +25,10 @@ local function runPixelChat()
 	local TweenService = game:GetService("TweenService")
 	local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-	-- The game in your recording uses the LEGACY chat (PlayerGui.Chat), not TextChatService.
 	local IS_LEGACY = TextChatService.ChatVersion == Enum.ChatVersion.LegacyChatService
 
 	local localPlayer = Players.LocalPlayer
 
-	-- Block TSB by PlaceId or UniverseId (only returns early when matched)
 	local BLOCKED_PLACE_IDS: { [number]: boolean } = {
 		[10449761463] = true,
 	}
@@ -54,7 +43,7 @@ local function runPixelChat()
 	if isBlockedGame then
 		local gui = localPlayer:FindFirstChildOfClass("PlayerGui")
 		if gui then
-			for _, n in ipairs({ "PixelChatGui", "TopbarStandard" }) do
+			for _, n in ipairs({ "PixelChatGui", "ChatGui", "TopbarStandard" }) do
 				local old = gui:FindFirstChild(n)
 				if old then
 					old:Destroy()
@@ -64,11 +53,10 @@ local function runPixelChat()
 		return
 	end
 
-	local PIXEL_FONT = Font.fromEnum(Enum.Font.Arcade)
+	local CHAT_FONT = Font.fromEnum(Enum.Font.Arcade)
 	local TEXT_SIZE = 15
 	local SHOW_TIMESTAMPS = false
 
-	-- Panel look: see-through dark, like the regular Roblox chat. Lower PANEL_TRANSPARENCY for a darker box.
 	local PANEL_COLOR = Color3.fromRGB(0, 0, 0)
 	local PANEL_TRANSPARENCY = 0.6
 
@@ -92,20 +80,18 @@ local function runPixelChat()
 
 	local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui") or localPlayer:WaitForChild("PlayerGui")
 
-	for _, name in ipairs({ "PixelChatGui", "TopbarStandard" }) do
+	for _, name in ipairs({ "PixelChatGui", "ChatGui", "TopbarStandard" }) do
 		local old = playerGui:FindFirstChild(name)
 		if old then
 			old:Destroy()
 		end
 	end
 
-
-	-- Chat ScreenGui positioned right below topbar
 	local START_POS = UDim2.fromOffset(4, 58)
 	local START_SIZE = UDim2.fromOffset(560, 250)
 
 	local screenGui = Instance.new("ScreenGui")
-	screenGui.Name = "PixelChatGui"
+	screenGui.Name = "ChatGui"
 	screenGui.ResetOnSpawn = false
 	screenGui.IgnoreGuiInset = true
 	screenGui.DisplayOrder = 50
@@ -119,8 +105,6 @@ local function runPixelChat()
 	container.Visible = true
 	container.Parent = screenGui
 
-
-	-- Log box
 	local logFrame = Instance.new("ScrollingFrame")
 	logFrame.Name = "MessageLog"
 	logFrame.Position = UDim2.fromOffset(0, 0)
@@ -145,7 +129,6 @@ local function runPixelChat()
 	padding.PaddingRight = UDim.new(0, 8)
 	padding.Parent = logFrame
 
-	-- Bottom input bar + right corner resize box
 	local bottomRow = Instance.new("Frame")
 	bottomRow.Name = "BottomRow"
 	bottomRow.Position = UDim2.new(0, 0, 1, -34)
@@ -162,7 +145,6 @@ local function runPixelChat()
 	inputBg.BorderSizePixel = 0
 	inputBg.Parent = bottomRow
 
-	-- Darker inset box inside the input bar (6px margin on every side, like the screenshot)
 	local inputInner = Instance.new("Frame")
 	inputInner.Name = "InputInner"
 	inputInner.Position = UDim2.fromOffset(6, 6)
@@ -182,7 +164,7 @@ local function runPixelChat()
 	inputBox.PlaceholderText = ""
 	inputBox.TextColor3 = Color3.fromRGB(255, 255, 255)
 	inputBox.TextXAlignment = Enum.TextXAlignment.Left
-	inputBox.FontFace = PIXEL_FONT
+	inputBox.FontFace = CHAT_FONT
 	inputBox.TextSize = TEXT_SIZE
 	inputBox.Parent = inputInner
 
@@ -205,7 +187,6 @@ local function runPixelChat()
 	resizeBox.ScaleType = Enum.ScaleType.Stretch
 	resizeBox.Parent = bottomRow
 
-	-- Resizing (the corner box) only works while holding MouseButton1/Touch on it
 	local resizing = false
 	local pointerStart = Vector2.zero
 	local startSize = START_SIZE
@@ -229,8 +210,6 @@ local function runPixelChat()
 		if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then
 			return
 		end
-		-- FIX: this check used to test for MouseButton1 after already filtering to
-		-- MouseMovement, so it could never run. Now it checks on mouse movement.
 		if input.UserInputType == Enum.UserInputType.MouseMovement
 			and not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
 			stopDragOrResize()
@@ -255,7 +234,6 @@ local function runPixelChat()
 
 	UserInputService.WindowFocusReleased:Connect(stopDragOrResize)
 
-	-- Visibility state (controlled by Roblox's own chat button, see the sync loop at the bottom)
 	local chatVisible = true
 	local mutedUserIds: { [number]: boolean } = {}
 	local pendingOwn: { string } = {}
@@ -295,7 +273,7 @@ local function runPixelChat()
 		label.RichText = false
 		label.TextXAlignment = Enum.TextXAlignment.Left
 		label.TextColor3 = color
-		label.FontFace = PIXEL_FONT
+		label.FontFace = CHAT_FONT
 		label.TextSize = TEXT_SIZE
 		label.Text = stamp .. senderPart .. body
 		label.Parent = logFrame
@@ -355,7 +333,6 @@ local function runPixelChat()
 		return false
 	end
 
-	-- Sending works with BOTH chat systems, chosen at send time (not only by chat version).
 	local function getSendChannels()
 		local list = {}
 		local folder = TextChatService:FindFirstChild("TextChannels")
@@ -366,7 +343,6 @@ local function runPixelChat()
 		if general and general:IsA("TextChannel") then
 			table.insert(list, general)
 		end
-		-- games with custom channels: any normal channel this player is allowed to send in
 		for _, ch in ipairs(folder:GetChildren()) do
 			if ch:IsA("TextChannel") and ch ~= general then
 				local n = ch.Name
@@ -382,7 +358,6 @@ local function runPixelChat()
 		return list
 	end
 
-	-- Which channel public messages are sent to. Normally "All", but some (older) games name their main channel differently.
 	local function pickChannel()
 		if seenChannels["All"] then
 			return "All"
@@ -444,18 +419,16 @@ local function runPixelChat()
 		return false
 	end
 
-	-- The old chat rejects messages with odd whitespace (tabs, line breaks, no-break spaces, doubled or trailing spaces).
-	-- The unusual characters are written as byte codes so this file stays plain ASCII.
 	local function cleanMessage(text)
-		text = string.gsub(text, "\194\160", " ")               -- no-break space
-		text = string.gsub(text, "\226\128[\128-\138]", " ")    -- en / em / thin / hair spaces
-		text = string.gsub(text, "\226\128[\168\169\175]", " ")  -- line / paragraph separators, narrow no-break space
+		text = string.gsub(text, "\194\160", " ")
+		text = string.gsub(text, "\226\128[\128-\138]", " ")
+		text = string.gsub(text, "\226\128[\168\169\175]", " ")
 		text = string.gsub(text, "\226\129\159", " ")
 		text = string.gsub(text, "\227\128\128", " ")
 		text = string.gsub(text, "\225\154\128", " ")
-		text = string.gsub(text, "\226\128[\139\140\141]", "")  -- zero width characters
+		text = string.gsub(text, "\226\128[\139\140\141]", "")
 		text = string.gsub(text, "\239\187\191", "")
-		text = string.gsub(text, "%c", " ")                      -- tabs, line breaks, other control characters
+		text = string.gsub(text, "%c", " ")
 		text = string.gsub(text, " +", " ")
 		return (string.match(text, "^%s*(.-)%s*$"))
 	end
@@ -475,7 +448,6 @@ local function runPixelChat()
 		task.spawn(function()
 			local sent = trySend(raw)
 			if not sent then
-				-- chat may still be loading: keep trying for a few seconds
 				for _ = 1, 12 do
 					task.wait(0.25)
 					sent = trySend(raw)
@@ -497,7 +469,6 @@ local function runPixelChat()
 	end)
 
 	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
-		-- Not checking gameProcessed: Roblox's own chat script also listens for "/" and would block us.
 		if UserInputService:GetFocusedTextBox() then
 			return
 		end
@@ -520,10 +491,7 @@ local function runPixelChat()
 	local RED = Color3.fromRGB(255, 110, 110)
 	local SYS_BLUE = Color3.fromRGB(140, 220, 255)
 
-	-- Built from char codes so the file contains no HTML-entity text (some loaders decode those and break the script)
 	local AMP = string.char(38)
-	-- Roblox's old chat sends system messages as {RBX_LOCALIZATION_KEY}key{RBX_LOCALIZATION_DEFAULT}readable text.
-	-- Keep only the readable text.
 	local function stripLocalization(text)
 		text = string.gsub(text, "{RBX_LOCALIZATION_KEY}.-{RBX_LOCALIZATION_DEFAULT}", "")
 		text = string.gsub(text, "{RBX_LOCALIZATION_[%w_]*}", "")
@@ -541,7 +509,6 @@ local function runPixelChat()
 
 	local chatHooked = false
 
-	-- Legacy chat receiver: runs in every game, and simply finds nothing if the game doesn't use legacy chat.
 	do
 		task.spawn(function()
 			local events = ReplicatedStorage:WaitForChild("DefaultChatSystemChatEvents", IS_LEGACY and 15 or 5)
@@ -553,7 +520,6 @@ local function runPixelChat()
 			local textById = {}
 			local debugShown = 0
 
-			-- learn which channels exist (the main one is normally "All")
 			task.spawn(function()
 				local init = events:FindFirstChild("GetInitDataRequest")
 				if init and init:IsA("RemoteFunction") then
@@ -566,7 +532,6 @@ local function runPixelChat()
 								seenChannels[channelData[1]] = true
 							end
 						end
-						-- show once which chat channels you are in (messages go to "All" when you are in it)
 						local names = {}
 						for name in pairs(seenChannels) do
 							table.insert(names, name)
@@ -579,7 +544,6 @@ local function runPixelChat()
 				end
 			end)
 
-			-- OnNewMessage often carries the text before the "done filtering" event does
 			task.spawn(function()
 				local onNew = events:WaitForChild("OnNewMessage", 15)
 				if onNew and onNew:IsA("RemoteEvent") then
@@ -624,7 +588,6 @@ local function runPixelChat()
 						table.remove(echoWait, 1)
 					end
 
-					-- 1) the normal field, 2) other common field names, 3) text cached from OnNewMessage
 					local text = ""
 					if type(data.Message) == "string" then
 						text = data.Message
@@ -646,7 +609,6 @@ local function runPixelChat()
 					end
 					text = unescapeText(text)
 
-					-- 4) for your own messages, fall back to what you typed
 					if isMe and #pendingOwn > 0 then
 						local typed = table.remove(pendingOwn, 1)
 						if text == "" then
@@ -683,7 +645,6 @@ local function runPixelChat()
 
 					appendMessage(prefix, text, getPlayerNameColor(type(userId) == "number" and userId or nil))
 
-					-- bubbles use exactly the same text as this chat box (ChatBridge only exists in the combined script)
 					if sender and ChatBridge and ChatBridge.onPlayerMessage then
 						ChatBridge.onPlayerMessage(sender, text, data.MessageType)
 					end
@@ -710,7 +671,6 @@ local function runPixelChat()
 		end)
 	end
 
-	-- New chat (TextChatService): listen to EVERY channel, including channels created later.
 	local hookedChannels = setmetatable({}, { __mode = "k" })
 
 	local function hookChannel(channel)
@@ -764,15 +724,12 @@ local function runPixelChat()
 		folder.ChildAdded:Connect(hookChannel)
 	end)
 
-	-- Tell the player (once) if this game has no chat system the script can read
 	task.delay(20, function()
 		if not chatHooked then
 			appendMessage("SYS", "No supported chat system found (this game may use a custom chat).", RED)
 		end
 	end)
 
-	-- Account check: can this account chat, and what does Roblox's text filter give back for it?
-	-- Always shows one line, so you can see the real result (red = a problem that no script can fix).
 	task.spawn(function()
 		local canChat = "unknown"
 		local okA, resA = pcall(function()
@@ -821,10 +778,6 @@ local function runPixelChat()
 		appendMessage("SYS", "Account check: can chat = " .. canChat .. "; " .. filterText, bad and RED or SYS_BLUE)
 	end)
 
-	-- Roblox's regular chat button now shows/hides this window.
-	-- Roblox's chat stays enabled (so its button exists) but its own window is kept hidden.
-	-- Keep Roblox's default chat UI permanently hidden, in BOTH chat systems (legacy and TextChatService).
-	-- Each thing is locked: if the game (or Roblox) turns it back on, it is switched off again instantly.
 	local lockedOff = setmetatable({}, { __mode = "k" })
 
 	local function lockOff(inst)
@@ -848,12 +801,10 @@ local function runPixelChat()
 	}
 
 	local function hideDefaultChatWindow()
-		-- legacy chat window
 		local gui = playerGui:FindFirstChild("Chat")
 		if gui and gui:IsA("ScreenGui") then
 			lockOff(gui)
 		end
-		-- new chat window, input bar and bubbles
 		for name in pairs(DEFAULT_CHAT_CONFIGS) do
 			local cfg = TextChatService:FindFirstChild(name)
 			if cfg then
@@ -862,7 +813,6 @@ local function runPixelChat()
 		end
 	end
 
-	-- catch them the moment they are created (so they never flash on screen)
 	playerGui.ChildAdded:Connect(function(child)
 		if child.Name == "Chat" and child:IsA("ScreenGui") then
 			lockOff(child)
@@ -875,8 +825,6 @@ local function runPixelChat()
 	end)
 	hideDefaultChatWindow()
 
-	-- Several signals decide if chat is "on". A signal only counts once it has been seen "on" at least once,
-	-- so a signal that doesn't work in this game can never hide the window by mistake.
 	local seenActive = false
 	local seenFrameVisible = false
 
@@ -896,7 +844,6 @@ local function runPixelChat()
 	end
 
 	local function readChatOn()
-		-- 1) Roblox chat enabled at all?
 		local coreOk, coreOn = pcall(function()
 			return StarterGui:GetCoreGuiEnabled(Enum.CoreGuiType.Chat)
 		end)
@@ -904,7 +851,6 @@ local function runPixelChat()
 			return false
 		end
 
-		-- 2) the chat window toggle (what the chat button flips)
 		local ok, active = pcall(function()
 			return StarterGui:GetCore("ChatActive")
 		end)
@@ -916,7 +862,6 @@ local function runPixelChat()
 			end
 		end
 
-		-- 3) legacy chat: the real chat window frame (hidden when chat is turned off)
 		local frame = getLegacyFrame()
 		if frame then
 			if frame.Visible then
@@ -930,7 +875,6 @@ local function runPixelChat()
 	end
 
 	task.spawn(function()
-		-- Turn Roblox chat on (retry, CoreGui may not be ready yet)
 		for _ = 1, 20 do
 			local ok = pcall(function()
 				StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Chat, true)
@@ -967,7 +911,6 @@ local function runPixelChat()
 	loaded("Chat")
 end
 
--- ========== PART 2: OVERHEAD HEALTH BARS ==========
 local function runHealthBars()
 	local Players = game:GetService("Players")
 	local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -975,7 +918,6 @@ local function runHealthBars()
 	local StarterGui = game:GetService("StarterGui")
 	local GuiService = game:GetService("GuiService")
 
-	-- Shows a Roblox notification (and prints) so you can see what the script is doing
 	local function notify(text)
 		print("[HealthBar] " .. text)
 		pcall(function()
@@ -983,8 +925,6 @@ local function runHealthBars()
 		end)
 	end
 
-	-- The Health GUI must be a ScreenGui named exactly "Health" sitting directly in ReplicatedStorage,
-	-- and it must contain the "Meter" bar. If it isn't there, this part simply ends and changes nothing.
 	local template = ReplicatedStorage:WaitForChild("Health", 5)
 	if not template
 		or not (template:IsA("ScreenGui") or template:IsA("BillboardGui"))
@@ -993,7 +933,6 @@ local function runHealthBars()
 		return
 	end
 
-	-- Games can mark things as not clonable (Archivable = false), which makes :Clone() return nothing
 	pcall(function()
 		template.Archivable = true
 	end)
@@ -1003,31 +942,26 @@ local function runHealthBars()
 		end)
 	end
 
-	-- Which part of the bar is the "fill" (the yellow part that shrinks as health drops)?
 	local function isVisibleBar(d)
 		return d:IsA("GuiObject") and not d:IsA("TextLabel") and not d:IsA("TextButton") and d.BackgroundTransparency < 1
 	end
 
 	local function findFill(root)
-		-- 0) "Meter": the yellow bar whose width (Size X) is the health (returns true = Meter mode)
 		for _, d in ipairs(root:GetDescendants()) do
 			if d:IsA("GuiObject") and string.lower(d.Name) == "meter" then
 				return d, true
 			end
 		end
-		-- 1) something named "fill"
 		for _, d in ipairs(root:GetDescendants()) do
 			if d:IsA("GuiObject") and string.find(string.lower(d.Name), "fill", 1, true) then
 				return d
 			end
 		end
-		-- 2) a visible bar sitting inside another visible bar (the fill inside its background)
 		for _, d in ipairs(root:GetDescendants()) do
 			if isVisibleBar(d) and d.Parent and isVisibleBar(d.Parent) then
 				return d
 			end
 		end
-		-- 3) two visible bars side by side (background + fill): the one drawn on top is the fill
 		for _, d in ipairs(root:GetDescendants()) do
 			if isVisibleBar(d) and d.Parent then
 				local best = nil
@@ -1048,9 +982,7 @@ local function runHealthBars()
 		return nil
 	end
 
-	-- The "100/100" text
 	local function findText(root)
-		-- "Ah" is the health text label: it is always replaced with "current/max"
 		for _, d in ipairs(root:GetDescendants()) do
 			if (d:IsA("TextLabel") or d:IsA("TextButton")) and string.lower(d.Name) == "ah" then
 				return d, false
@@ -1083,8 +1015,6 @@ local function runHealthBars()
 		return nil, false
 	end
 
-	-- Some games don't keep real health on the Humanoid (e.g. MaxHealth is infinite, or Health is always 0)
-	-- and track HP themselves in an attribute or a NumberValue. Look for the usual names.
 	local CUR_NAMES = { "health", "hp", "currenthealth", "currenthp", "curhp" }
 	local MAX_NAMES = { "maxhealth", "maxhp" }
 
@@ -1106,7 +1036,6 @@ local function runHealthBars()
 		return nil
 	end
 
-	-- In this game the bar works like HP using dodges: Dodges = current (left), StarterDodges = max (right).
 	local function readDodges(character)
 		local dodges = character:FindFirstChild("Dodges")
 		local starter = character:FindFirstChild("StarterDodges")
@@ -1120,7 +1049,6 @@ local function runHealthBars()
 	end
 
 	local function readHealth(humanoid, character, player)
-		-- While there are dodges left the bar shows dodges. At 0 dodges it goes back to the regular health look.
 		local dodgeCur, dodgeMax = readDodges(character)
 		if dodgeCur and dodgeCur > 0 then
 			return dodgeCur, dodgeMax
@@ -1138,7 +1066,7 @@ local function runHealthBars()
 			if c2 and m2 and m2 > 0 then
 				return c2, m2
 			end
-			return 1, 1 -- unknown health: show a full bar rather than an empty one
+			return 1, 1
 		end
 		return cur, max
 	end
@@ -1154,15 +1082,12 @@ local function runHealthBars()
 			local frac = math.clamp(cur / math.max(max, 1e-6), 0, 1)
 
 			if fill and inverted then
-				-- Meter: its width (Size X) IS the health. Full width at full health, shrinking as health drops.
-				-- Only Size X changes; anchor and position stay exactly as they were.
 				local sx, ox = origSize.X.Scale, origSize.X.Offset
 				if sx == 0 and ox == 0 then
 					sx = 1
 				end
 				fill.Size = UDim2.new(sx * frac, ox * frac, origSize.Y.Scale, origSize.Y.Offset)
 			elseif fill then
-				-- shrink the bar while keeping its left edge in place (full health = exactly the original size)
 				local sx, ox = origSize.X.Scale, origSize.X.Offset
 				fill.Size = UDim2.new(sx * frac, ox * frac, origSize.Y.Scale, origSize.Y.Offset)
 				fill.Position = UDim2.new(
@@ -1193,7 +1118,6 @@ local function runHealthBars()
 		end
 		update()
 
-		-- games that track HP themselves don't fire HealthChanged, so also refresh a few times a second
 		task.spawn(function()
 			while humanoid.Parent do
 				task.wait(0.1)
@@ -1202,7 +1126,6 @@ local function runHealthBars()
 		end)
 	end
 
-	-- make the bar and the text follow this character's health
 	local function finish(root, character, player, how)
 		local humanoid = character:FindFirstChildOfClass("Humanoid") or character:WaitForChild("Humanoid", 10)
 		local fill, inverted = findFill(root)
@@ -1212,8 +1135,6 @@ local function runHealthBars()
 		end
 	end
 
-	-- ScreenGui path: a ScreenGui can't sit on a part, so its contents go into a BillboardGui.
-	-- Parts keep every original property; the whole thing is only scaled down evenly if it is wider than MAX_WIDTH.
 	local MAX_WIDTH = 200
 
 	local function buildFromScreenGui(clone, head)
@@ -1302,7 +1223,6 @@ local function runHealthBars()
 			error("could not clone " .. template.Name)
 		end
 
-		-- BillboardGui template: it is made for this, so just clone it straight onto the head as it is
 		if copy:IsA("BillboardGui") then
 			copy.Name = "HealthBillboard"
 			copy.Adornee = head
@@ -1311,14 +1231,12 @@ local function runHealthBars()
 			return
 		end
 
-		-- anything else (ScreenGui, Frame...): convert it
 		local clone = copy
 		if copy:IsA("GuiObject") then
 			clone = Instance.new("Folder")
 			copy.Parent = clone
 		end
 
-		-- scripts are not copied here (they would run once per player and fight each other)
 		for _, d in ipairs(clone:GetDescendants()) do
 			if d:IsA("LuaSourceContainer") then
 				d:Destroy()
@@ -1337,14 +1255,12 @@ local function runHealthBars()
 			return
 		end
 
-		-- A Sans that starts with 0 Dodges and 0 StarterDodges gets no health bar...
 		local starterV = character:WaitForChild("StarterDodges", 3)
 		local dodgesV = starterV and character:WaitForChild("Dodges", 3)
 		if starterV and dodgesV and dodgesV:IsA("ValueBase") and starterV:IsA("ValueBase") then
-			task.wait(0.3) -- let the game finish setting its starting values
+			task.wait(0.3)
 			if dodgesV.Value == 0 and starterV.Value == 0 then
 				print("[HealthBar] no bar yet for " .. player.Name .. " (0 Dodges and 0 StarterDodges)")
-				-- ...unless the game gives this character real dodges later (e.g. once it becomes Sans): then the bar is added.
 				local added = false
 				local function check()
 					if added or not head.Parent then
@@ -1379,7 +1295,6 @@ local function runHealthBars()
 		end
 	end
 
-	-- Hide Roblox's regular health bar on every player (and keep it hidden if the game changes it back)
 	local function hideRegularHealthBar(character)
 		local humanoid = character:FindFirstChildOfClass("Humanoid") or character:WaitForChild("Humanoid", 10)
 		if not humanoid then
@@ -1412,15 +1327,13 @@ local function runHealthBars()
 	loaded("Health Bars")
 end
 
--- ========== PART 3: OLD LOBBY MUSIC (your own audio files) ==========
 local function runLobbyMusic()
 	local RunService = game:GetService("RunService")
 	local SoundService = game:GetService("SoundService")
 
-	-- Change to "Delta/Workspace/DeltaCustom/DeltaMusic" if your client root is above "Delta"
 	local FOLDER_PATH = "DeltaCustom/DeltaMusic"
 	local TARGET_SOUND_NAME = "LobbyMusic"
-	local MIN_NONZERO_VOLUME = 0.001 -- Lowest practical volume without hitting 0
+	local MIN_NONZERO_VOLUME = 0.001
 
 	local function getPlaylist(): { string }
 		local tracks = {}
@@ -1473,7 +1386,6 @@ local function runLobbyMusic()
 
 	local function isAnyLobbyMusicActive(): boolean
 		for lobbySound in pairs(trackedLobbySounds) do
-			-- Must still be inside the game DataModel, playing, and not faded to 0
 			if lobbySound:IsDescendantOf(game) and lobbySound.IsPlaying and lobbySound.Volume > 0 then
 				return true
 			end
@@ -1508,9 +1420,6 @@ local function runLobbyMusic()
 
 	game.DescendantAdded:Connect(registerLobbySound)
 
-	-- Continuously sync playback and volume lock every frame
-	-- The original is only silenced while the custom music is REALLY playing. If the custom music isn't playing
-	-- (still loading, bad file...) the original gets its volume back, and a stuck track is skipped.
 	local originalVolumes: { [Sound]: number } = {}
 	local stuckFor = 0
 
@@ -1519,7 +1428,6 @@ local function runLobbyMusic()
 
 		for lobbySound in pairs(trackedLobbySounds) do
 			if not lobbySound.Parent then
-				-- Clean up destroyed/unparented sounds
 				if not lobbySound:IsDescendantOf(game) then
 					trackedLobbySounds[lobbySound] = nil
 					originalVolumes[lobbySound] = nil
@@ -1538,7 +1446,6 @@ local function runLobbyMusic()
 			end
 
 			if customSound.IsPlaying then
-				-- Custom music is playing: now it is safe to silence the original
 				stuckFor = 0
 				for lobbySound in pairs(trackedLobbySounds) do
 					if lobbySound:IsDescendantOf(game) and lobbySound.IsPlaying and lobbySound.Volume > MIN_NONZERO_VOLUME then
@@ -1547,13 +1454,11 @@ local function runLobbyMusic()
 					end
 				end
 			else
-				-- Custom music is not playing: give the original its volume back so there is never silence
 				for lobbySound, volume in pairs(originalVolumes) do
 					if lobbySound.Parent and lobbySound.Volume <= MIN_NONZERO_VOLUME then
 						lobbySound.Volume = volume
 					end
 				end
-				-- If this track never starts (bad file), move on to the next one
 				stuckFor += dt
 				if stuckFor > 4 then
 					stuckFor = 0
@@ -1577,7 +1482,6 @@ local function runLobbyMusic()
 	loaded("OldLobby Music")
 end
 
--- ========== PART 4: MUSIC REPLACER (Megalovania) ==========
 local function runMusicReplacer()
 	local SoundService = game:GetService("SoundService")
 	local RunService = game:GetService("RunService")
@@ -1606,7 +1510,6 @@ local function runMusicReplacer()
 		if not musicSound.IsPlaying or not musicSound.Playing then
 			return false
 		end
-		-- If non-looped and at or past the end, treat as stopped
 		if not musicSound.Looped and musicSound.TimeLength > 0 and musicSound.TimePosition >= musicSound.TimeLength - 0.05 then
 			return false
 		end
@@ -1620,20 +1523,18 @@ local function runMusicReplacer()
 	end
 
 	local function startReplacement()
-		-- (no waiting here: if the sound isn't loaded yet it simply starts as soon as it is)
 		if not replacementSound.Playing then
 			replacementSound:Play()
 		end
 	end
 
-	-- Volume each original sound had before it was silenced, so it can be given back
 	local originalVolumes = {}
 
 	local function restoreSound(sound)
 		local volume = originalVolumes[sound]
 		originalVolumes[sound] = nil
 		if volume == nil and sound.Volume == DUCKED_VOLUME then
-			volume = 0.5 -- it was silenced by an earlier run and nothing was remembered
+			volume = 0.5
 		end
 		if volume ~= nil and sound.Parent and sound.Volume == DUCKED_VOLUME then
 			sound.Volume = volume
@@ -1650,14 +1551,12 @@ local function runMusicReplacer()
 			elseif isMusicActivelyPlaying(sound) then
 				table.insert(playingSounds, sound)
 			else
-				-- Not the target music any more (stopped, or the game switched songs): give its volume back
 				restoreSound(sound)
 			end
 		end
 
 		if #playingSounds > 0 then
 			startReplacement()
-			-- Only silence the original while the replacement is really playing, so there is never silence
 			if replacementSound.IsLoaded and replacementSound.Playing then
 				for _, sound in ipairs(playingSounds) do
 					if sound.Volume ~= DUCKED_VOLUME then
@@ -1713,7 +1612,6 @@ local function runMusicReplacer()
 		end
 	end)
 
-	-- Fast check in case a script stops/changes the sound without firing an expected event
 	local elapsed = 0
 	RunService.Heartbeat:Connect(function(dt)
 		elapsed += dt
@@ -1726,7 +1624,6 @@ local function runMusicReplacer()
 	loaded("Music")
 end
 
--- ========== PART 5: BUBBLE CHAT (replaces the old pixel bubbles) ==========
 local function runBubbleChat()
 	local v_u_1 = game:GetService("Players")
 	local v2 = game:GetService("ReplicatedStorage")
@@ -1754,8 +1651,8 @@ local function runBubbleChat()
 	    return UserSettings():IsUserFeatureEnabled("UserChatNewMessageLengthCheck")
 	end)
 	local v_u_12 = v10 and v11
-	local v_u_13 = Enum.Font.Arcade -- pixel font
-	local v_u_14 = 18 -- text size (bubble heights below follow it)
+	local v_u_13 = Enum.Font.Arcade
+	local v_u_14 = 18
 	local v_u_15 = not v_u_12 and 124 or 128 - utf8.len(utf8.nfcnormalize("...")) - 1
 	local v_u_16 = {
 	    ["WHITE"] = "dub",
@@ -1768,7 +1665,6 @@ local function runBubbleChat()
 	v_u_17.ResetOnSpawn = false
 	v_u_17.Parent = v6
 
-	-- Replacement for the old GuiObject:TweenPosition / TweenSizeAndPosition (a new tween cancels the old one on the same object)
 	local activeTweens = setmetatable({}, { __mode = "k" })
 	local function tweenGui(gui, goal, style, direction, time, callback)
 	    local previous = activeTweens[gui]
@@ -1788,51 +1684,42 @@ local function runBubbleChat()
 	    tween:Play()
 	end
 
-	local function v_u_23() -- name: createFifo
+	local function v_u_23()
 	    local v_u_18 = {
 	        ["data"] = {}
 	    }
 	    local v_u_19 = Instance.new("BindableEvent")
 	    v_u_18.Emptied = v_u_19.Event
-	    function v_u_18.Size(_) -- name: Size
-	        -- upvalues: (copy) v_u_18
+	    function v_u_18.Size(_)
 	        return #v_u_18.data
 	    end
-	    function v_u_18.Empty(_) -- name: Empty
-	        -- upvalues: (copy) v_u_18
+	    function v_u_18.Empty(_)
 	        return v_u_18:Size() <= 0
 	    end
-	    function v_u_18.PopFront(_) -- name: PopFront
-	        -- upvalues: (copy) v_u_18, (copy) v_u_19
+	    function v_u_18.PopFront(_)
 	        table.remove(v_u_18.data, 1)
 	        if v_u_18:Empty() then
 	            v_u_19:Fire()
 	        end
 	    end
-	    function v_u_18.Front(_) -- name: Front
-	        -- upvalues: (copy) v_u_18
+	    function v_u_18.Front(_)
 	        return v_u_18.data[1]
 	    end
-	    function v_u_18.Get(_, p20) -- name: Get
-	        -- upvalues: (copy) v_u_18
+	    function v_u_18.Get(_, p20)
 	        return v_u_18.data[p20]
 	    end
-	    function v_u_18.PushBack(_, p21) -- name: PushBack
-	        -- upvalues: (copy) v_u_18
+	    function v_u_18.PushBack(_, p21)
 	        local v22 = v_u_18.data
 	        table.insert(v22, p21)
 	    end
-	    function v_u_18.GetData(_) -- name: GetData
-	        -- upvalues: (copy) v_u_18
+	    function v_u_18.GetData(_)
 	        return v_u_18.data
 	    end
 	    return v_u_18
 	end
-	local function v_u_34(p24, p25, p26) -- name: createChatLine
-	    -- upvalues: (ref) v_u_12
+	local function v_u_34(p24, p25, p26)
 	    local v33 = {
-	        ["ComputeBubbleLifetime"] = function(_, p27, p28) -- name: ComputeBubbleLifetime
-	            -- upvalues: (ref) v_u_12
+	        ["ComputeBubbleLifetime"] = function(_, p27, p28)
 	            if p28 then
 	                if v_u_12 then
 	                    local v29 = utf8.len(utf8.nfcnormalize(p27)) / 75
@@ -1858,7 +1745,7 @@ local function runBubbleChat()
 	    v33.IsLocalPlayer = p26
 	    return v33
 	end
-	function createChatBubbleMain(p35, p36) -- name: createChatBubbleMain
+	function createChatBubbleMain(p35, p36)
 	    local v37 = Instance.new("ImageLabel")
 	    v37.Name = "ChatBubble"
 	    v37.ScaleType = Enum.ScaleType.Slice
@@ -1871,7 +1758,7 @@ local function runBubbleChat()
 	    v37.Position = UDim2.new(0, 0, 0, 0)
 	    return v37
 	end
-	function createChatBubbleTail(p38, p39) -- name: createChatBubbleTail
+	function createChatBubbleTail(p38, p39)
 	    local v40 = Instance.new("ImageLabel")
 	    v40.Name = "ChatBubbleTail"
 	    v40.Image = "rbxasset://textures/ui/dialog_tail.png"
@@ -1882,12 +1769,12 @@ local function runBubbleChat()
 	    v40.Size = p39
 	    return v40
 	end
-	function createChatBubbleWithTail(p41, p42, p43, p44) -- name: createChatBubbleWithTail
+	function createChatBubbleWithTail(p41, p42, p43, p44)
 	    local v45 = createChatBubbleMain(p41, p44)
 	    createChatBubbleTail(p42, p43).Parent = v45
 	    return v45
 	end
-	function createScaledChatBubbleWithTail(p46, p47, p48, p49) -- name: createScaledChatBubbleWithTail
+	function createScaledChatBubbleWithTail(p46, p47, p48, p49)
 	    local v50 = createChatBubbleMain(p46, p49)
 	    local v51 = Instance.new("Frame")
 	    v51.Name = "ChatBubbleTailFrame"
@@ -1899,7 +1786,7 @@ local function runBubbleChat()
 	    createChatBubbleTail(p48, UDim2.new(1, 0, 0.5, 0)).Parent = v51
 	    return v50
 	end
-	function createChatImposter(p52, p53, p54) -- name: createChatImposter
+	function createChatImposter(p52, p53, p54)
 	    local v55 = Instance.new("ImageLabel")
 	    v55.Name = "DialogPlaceholder"
 	    v55.Image = "rbxasset://textures/" .. tostring(p52) .. ".png"
@@ -1921,32 +1808,27 @@ local function runBubbleChat()
 	    ["ChatBubble"] = {},
 	    ["ChatBubbleWithTail"] = {},
 	    ["ScalingChatBubbleWithTail"] = {},
-	    ["CharacterSortedMsg"] = (function() -- name: createMap
-	        -- upvalues: (copy) v_u_23
+	    ["CharacterSortedMsg"] = (function()
 	        local v_u_57 = {
 	            ["data"] = {}
 	        }
 	        local v_u_58 = 0
-	        function v_u_57.Size(_) -- name: Size
-	            -- upvalues: (ref) v_u_58
+	        function v_u_57.Size(_)
 	            return v_u_58
 	        end
-	        function v_u_57.Erase(_, p59) -- name: Erase
-	            -- upvalues: (copy) v_u_57, (ref) v_u_58
+	        function v_u_57.Erase(_, p59)
 	            if v_u_57.data[p59] then
 	                v_u_58 = v_u_58 - 1
 	            end
 	            v_u_57.data[p59] = nil
 	        end
-	        function v_u_57.Set(_, p60, p61) -- name: Set
-	            -- upvalues: (copy) v_u_57, (ref) v_u_58
+	        function v_u_57.Set(_, p60, p61)
 	            v_u_57.data[p60] = p61
 	            if p61 then
 	                v_u_58 = v_u_58 + 1
 	            end
 	        end
-	        function v_u_57.Get(_, p_u_62) -- name: Get
-	            -- upvalues: (copy) v_u_57, (ref) v_u_23
+	        function v_u_57.Get(_, p_u_62)
 	            if p_u_62 then
 	                if not v_u_57.data[p_u_62] then
 	                    v_u_57.data[p_u_62] = {
@@ -1955,7 +1837,6 @@ local function runBubbleChat()
 	                    }
 	                    local v_u_63 = nil
 	                    v_u_63 = v_u_57.data[p_u_62].Fifo.Emptied:Connect(function()
-	                        -- upvalues: (ref) v_u_63, (ref) v_u_57, (copy) p_u_62
 	                        v_u_63:Disconnect()
 	                        v_u_57:Erase(p_u_62)
 	                    end)
@@ -1963,15 +1844,13 @@ local function runBubbleChat()
 	                return v_u_57.data[p_u_62]
 	            end
 	        end
-	        function v_u_57.GetData(_) -- name: GetData
-	            -- upvalues: (copy) v_u_57
+	        function v_u_57.GetData(_)
 	            return v_u_57.data
 	        end
 	        return v_u_57
 	    end)()
 	}
-	local function v69(p65, p66, _, p67, p68) -- name: initChatBubbleType
-	    -- upvalues: (copy) v_u_64
+	local function v69(p65, p66, _, p67, p68)
 	    v_u_64.ChatBubble[p65] = createChatBubbleMain(p66, p68)
 	    v_u_64.ChatBubbleWithTail[p65] = createChatBubbleWithTail(p66, UDim2.new(0.5, -14, 1, p67 and -1 or 0), UDim2.new(0, 30, 0, 14), p68)
 	    v_u_64.ScalingChatBubbleWithTail[p65] = createScaledChatBubbleWithTail(p66, 0.5, UDim2.new(-0.5, 0, 0, p67 and -1 or 0), p68)
@@ -1980,8 +1859,7 @@ local function runBubbleChat()
 	v69("blu", "ui/dialog_blue", "ui/chatBubble_blue_notify_bkg", true, Rect.new(7, 7, 33, 33))
 	v69("red", "ui/dialog_red", "ui/chatBubble_red_notify_bkg", true, Rect.new(7, 7, 33, 33))
 	v69("gre", "ui/dialog_green", "ui/chatBubble_green_notify_bkg", true, Rect.new(7, 7, 33, 33))
-	function v_u_64.SanitizeChatLine(_, p70) -- name: SanitizeChatLine
-	    -- upvalues: (ref) v_u_12, (ref) v_u_15
+	function v_u_64.SanitizeChatLine(_, p70)
 	    if v_u_12 then
 	        if v_u_15 >= utf8.len(utf8.nfcnormalize(p70)) then
 	            return p70
@@ -1996,8 +1874,7 @@ local function runBubbleChat()
 	        return string.sub(p70, 1, v72)
 	    end
 	end
-	local function v_u_77(p73) -- name: createBillboardInstance
-	    -- upvalues: (copy) v_u_17, (copy) v_u_64
+	local function v_u_77(p73)
 	    local v_u_74 = Instance.new("BillboardGui")
 	    v_u_74.Adornee = p73
 	    v_u_74.Size = UDim2.new(0, 400, 0, 250)
@@ -2011,7 +1888,6 @@ local function runBubbleChat()
 	    v_u_75.Parent = v_u_74
 	    local v_u_76 = nil
 	    v_u_76 = v_u_75.ChildRemoved:Connect(function()
-	        -- upvalues: (copy) v_u_75, (ref) v_u_76, (copy) v_u_74
 	        if #v_u_75:GetChildren() <= 1 then
 	            v_u_76:Disconnect()
 	            v_u_74:Destroy()
@@ -2020,8 +1896,7 @@ local function runBubbleChat()
 	    v_u_64:CreateSmallTalkBubble("dub").Parent = v_u_75
 	    return v_u_74
 	end
-	function v_u_64.CreateBillboardGuiHelper(_, p78, p79) -- name: CreateBillboardGuiHelper
-	    -- upvalues: (copy) v_u_64, (copy) v_u_77
+	function v_u_64.CreateBillboardGuiHelper(_, p78, p79)
 	    if p78 and not v_u_64.CharacterSortedMsg:Get(p78).BillboardGui then
 	        if not p79 and p78:IsA("BasePart") then
 	            local v80 = v_u_77(p78)
@@ -2037,8 +1912,7 @@ local function runBubbleChat()
 	        end
 	    end
 	end
-	function v_u_64.SetBillboardLODNear(_, p83) -- name: SetBillboardLODNear
-	    -- upvalues: (copy) v_u_1
+	function v_u_64.SetBillboardLODNear(_, p83)
 	    local v84 = p83.Adornee
 	    local v85
 	    if v84 and v_u_1.LocalPlayer.Character then
@@ -2055,8 +1929,7 @@ local function runBubbleChat()
 	    end
 	    p83.BillboardFrame.SmallTalkBubble.Visible = false
 	end
-	function v_u_64.SetBillboardLODDistant(_, p88) -- name: SetBillboardLODDistant
-	    -- upvalues: (copy) v_u_1
+	function v_u_64.SetBillboardLODDistant(_, p88)
 	    local v89 = p88.Adornee
 	    local v90
 	    if v89 and v_u_1.LocalPlayer.Character then
@@ -2073,11 +1946,10 @@ local function runBubbleChat()
 	    end
 	    p88.BillboardFrame.SmallTalkBubble.Visible = true
 	end
-	function v_u_64.SetBillboardLODVeryFar(_, p93) -- name: SetBillboardLODVeryFar
+	function v_u_64.SetBillboardLODVeryFar(_, p93)
 	    p93.Enabled = false
 	end
-	function v_u_64.SetBillboardGuiLOD(_, p94, p95) -- name: SetBillboardGuiLOD
-	    -- upvalues: (copy) v_u_64
+	function v_u_64.SetBillboardGuiLOD(_, p94, p95)
 	    if p95 then
 	        if p95:IsA("Model") then
 	            p95 = p95:FindFirstChild("Head") or p95.PrimaryPart
@@ -2095,8 +1967,7 @@ local function runBubbleChat()
 	        return
 	    end
 	end
-	function v_u_64.CameraCFrameChanged(_) -- name: CameraCFrameChanged
-	    -- upvalues: (copy) v_u_64
+	function v_u_64.CameraCFrameChanged(_)
 	    for v97, v98 in pairs(v_u_64.CharacterSortedMsg:GetData()) do
 	        local v99 = v98.BillboardGui
 	        if not v99 then
@@ -2105,8 +1976,7 @@ local function runBubbleChat()
 	        v_u_64:SetBillboardGuiLOD(v99, v97)
 	    end
 	end
-	function v_u_64.CreateBubbleText(_, p100, p101) -- name: CreateBubbleText
-	    -- upvalues: (copy) v_u_13, (copy) v_u_14
+	function v_u_64.CreateBubbleText(_, p100, p101)
 	    local v102 = Instance.new("TextLabel")
 	    v102.Name = "BubbleText"
 	    v102.BackgroundTransparency = 1
@@ -2124,8 +1994,7 @@ local function runBubbleChat()
 	    v102.AutoLocalize = p101
 	    return v102
 	end
-	function v_u_64.CreateSmallTalkBubble(_, p103) -- name: CreateSmallTalkBubble
-	    -- upvalues: (copy) v_u_64
+	function v_u_64.CreateSmallTalkBubble(_, p103)
 	    local v104 = v_u_64.ScalingChatBubbleWithTail[p103]:Clone()
 	    v104.Name = "SmallTalkBubble"
 	    v104.AnchorPoint = Vector2.new(0, 0.5)
@@ -2138,8 +2007,7 @@ local function runBubbleChat()
 	    v105.Parent = v104
 	    return v104
 	end
-	function v_u_64.UpdateChatLinesForOrigin(_, p106, p107) -- name: UpdateChatLinesForOrigin
-	    -- upvalues: (copy) v_u_64
+	function v_u_64.UpdateChatLinesForOrigin(_, p106, p107)
 	    local v108 = v_u_64.CharacterSortedMsg:Get(p106).Fifo
 	    local v109 = v108:Size()
 	    local v110 = v108:GetData()
@@ -2164,7 +2032,7 @@ local function runBubbleChat()
 	        end
 	    end
 	end
-	function v_u_64.DestroyBubble(_, p_u_115, p_u_116) -- name: DestroyBubble
+	function v_u_64.DestroyBubble(_, p_u_115, p_u_116)
 	    if p_u_115 then
 	        if p_u_115:Empty() then
 	            return
@@ -2172,7 +2040,6 @@ local function runBubbleChat()
 	            local v_u_117 = p_u_115:Front().RenderBubble
 	            if v_u_117 then
 	                task.spawn(function()
-	                    -- upvalues: (copy) p_u_115, (copy) p_u_116, (ref) v_u_117
 	                    while p_u_115:Front().RenderBubble ~= p_u_116 do
 	                        task.wait()
 	                    end
@@ -2207,8 +2074,7 @@ local function runBubbleChat()
 	        return
 	    end
 	end
-	function v_u_64.CreateChatLineRender(_, p122, p123, p124, p_u_125, p126) -- name: CreateChatLineRender
-	    -- upvalues: (copy) v_u_64, (copy) v_u_4, (copy) v_u_13
+	function v_u_64.CreateChatLineRender(_, p122, p123, p124, p_u_125, p126)
 	    if p122 then
 	        if not v_u_64.CharacterSortedMsg:Get(p122).BillboardGui then
 	            v_u_64:CreateBillboardGuiHelper(p122, p124)
@@ -2229,7 +2095,6 @@ local function runBubbleChat()
 	            v_u_128.Position = UDim2.new(0.5, 0, 1, 0)
 	            local v134 = v133 * (v_u_14 + 10)
 	            tweenGui(v_u_128, { Size = UDim2.new(v132, 0, 0, v134), Position = UDim2.new((1 - v132) / 2, 0, 1, -v134) }, Enum.EasingStyle.Elastic, Enum.EasingDirection.Out, 0.1, function()
-	                -- upvalues: (copy) v_u_129
 	                v_u_129.Visible = true
 	            end)
 	            task.delay(0.35, function()
@@ -2238,14 +2103,12 @@ local function runBubbleChat()
 	            v_u_64:SetBillboardGuiLOD(v127, p123.Origin)
 	            v_u_64:UpdateChatLinesForOrigin(p123.Origin, -v134)
 	            task.delay(p123.BubbleDieDelay, function()
-	                -- upvalues: (ref) v_u_64, (copy) p_u_125, (copy) v_u_128
 	                v_u_64:DestroyBubble(p_u_125, v_u_128)
 	            end)
 	        end
 	    end
 	end
-	function v_u_64.OnPlayerChatMessage(_, p135, p136, _) -- name: OnPlayerChatMessage
-	    -- upvalues: (copy) v_u_64, (copy) v_u_1, (copy) v_u_34, (copy) v_u_16
+	function v_u_64.OnPlayerChatMessage(_, p135, p136, _)
 	    if true then
 	        local v137 = v_u_1.LocalPlayer
 	        local v138
@@ -2266,8 +2129,7 @@ local function runBubbleChat()
 	        end
 	    end
 	end
-	function v_u_64.OnGameChatMessage(_, p141, p142, p143) -- name: OnGameChatMessage
-	    -- upvalues: (copy) v_u_1, (copy) v_u_64, (copy) v_u_34, (copy) v_u_9
+	function v_u_64.OnGameChatMessage(_, p141, p142, p143)
 	    local v144 = v_u_1.LocalPlayer
 	    local v145
 	    if v144 == nil then
@@ -2285,8 +2147,7 @@ local function runBubbleChat()
 	        v_u_64:CreateChatLineRender(p141, v147, false, v_u_64.CharacterSortedMsg:Get(v147.Origin).Fifo, false)
 	    end
 	end
-	function v_u_64.BubbleChatEnabled(_) -- name: BubbleChatEnabled
-	    -- upvalues: (copy) v_u_3, (copy) v_u_1
+	function v_u_64.BubbleChatEnabled(_)
 	    local v148 = v_u_3:FindFirstChild("ClientChatModules")
 	    local v149 = v148 and v148:FindFirstChild("ChatSettings")
 	    if v149 then
@@ -2297,8 +2158,7 @@ local function runBubbleChat()
 	    end
 	    return v_u_1.BubbleChat
 	end
-	function v_u_64.ShowOwnFilteredMessage(_) -- name: ShowOwnFilteredMessage
-	    -- upvalues: (copy) v_u_3
+	function v_u_64.ShowOwnFilteredMessage(_)
 	    local v151 = v_u_3:FindFirstChild("ClientChatModules")
 	    local v152 = v151 and v151:FindFirstChild("ChatSettings")
 	    if v152 then
@@ -2308,8 +2168,7 @@ local function runBubbleChat()
 	        return false
 	    end
 	end
-	function findPlayer(p153) -- name: findPlayer
-	    -- upvalues: (copy) v_u_1
+	function findPlayer(p153)
 	    for _, v154 in pairs(v_u_1:GetPlayers()) do
 	        if v154.Name ~= p153 then
 	            continue
@@ -2318,33 +2177,28 @@ local function runBubbleChat()
 	    end
 	end
 	v_u_3.Chatted:Connect(function(p155, p156, p157)
-	    -- upvalues: (copy) v_u_64
 	    v_u_64:OnGameChatMessage(p155, p156, p157)
 	end)
 	local v_u_158
 	if workspace.CurrentCamera then
 	    v_u_158 = workspace.CurrentCamera:GetPropertyChangedSignal("CFrame"):Connect(function(_)
-	        -- upvalues: (copy) v_u_64
 	        v_u_64:CameraCFrameChanged()
 	    end)
 	else
 	    v_u_158 = nil
 	end
 	workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
-	    -- upvalues: (ref) v_u_158, (copy) v_u_64
 	    if v_u_158 then
 	        v_u_158:Disconnect()
 	    end
 	    if workspace.CurrentCamera then
 	        v_u_158 = workspace.CurrentCamera:GetPropertyChangedSignal("CFrame"):Connect(function(_)
-	            -- upvalues: (ref) v_u_64
 	            v_u_64:CameraCFrameChanged()
 	        end)
 	    end
 	end)
 	local v_u_160 = nil
-	function getAllowedMessageTypes() -- name: getAllowedMessageTypes
-	    -- upvalues: (ref) v_u_160, (copy) v_u_3
+	function getAllowedMessageTypes()
 	    if v_u_160 then
 	        return v_u_160
 	    end
@@ -2372,7 +2226,7 @@ local function runBubbleChat()
 	    end
 	    return v_u_160
 	end
-	function checkAllowedMessageType(p166) -- name: checkAllowedMessageType
+	function checkAllowedMessageType(p166)
 	    local v167 = getAllowedMessageTypes()
 	    for v168 = 1, #v167 do
 	        if v167[v168] ~= p166.MessageType then
@@ -2386,7 +2240,6 @@ local function runBubbleChat()
 	if not v169 then
 	    return
 	end
-	-- Messages come from the chat part (ChatBridge), so bubbles show exactly the text the chat box shows
 	ChatBridge.onPlayerMessage = function(player, text, messageType)
 	    if checkAllowedMessageType({ MessageType = messageType or "Message" }) then
 	        v_u_64:OnPlayerChatMessage(player, text, nil)
@@ -2396,7 +2249,6 @@ local function runBubbleChat()
 	loaded("Bubble Chat")
 end
 
--- ========== PART 6: BLACK BUBBLES (recolors every bubble on your screen) ==========
 local function runBlackBubbles()
 	local Players = game:GetService("Players")
 	local TextChatService = game:GetService("TextChatService")
@@ -2407,8 +2259,6 @@ local function runBlackBubbles()
 	local localPlayer = Players.LocalPlayer
 	local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui") or localPlayer:WaitForChild("PlayerGui")
 
-	-- Old-style chat: every bubble on your screen (the game's own, other players', and bubbles made later)
-	-- lives inside a ScreenGui called "BubbleChat". Bubble shapes become black, the text becomes white.
 	local function recolor(inst)
 		if inst:IsA("ImageLabel") then
 			local n = inst.Name
@@ -2443,7 +2293,6 @@ local function runBlackBubbles()
 		end
 	end)
 
-	-- New chat (TextChatService): Roblox's own bubbles can be recolored through their settings
 	task.spawn(function()
 		local config = TextChatService:WaitForChild("BubbleChatConfiguration", 10)
 		if config then
@@ -2457,7 +2306,6 @@ local function runBlackBubbles()
 	loaded("Black Bubbles")
 end
 
--- ========== PART 7: RESET BUTTON (turns the reset button back on) ==========
 local function runResetButton()
 	local StarterGui = game:GetService("StarterGui")
 	local RunService = game:GetService("RunService")
@@ -2496,16 +2344,13 @@ local function runResetButton()
 		coreCall("SetCore", "ResetButtonCallback", true)
 	end
 
-	-- Run now
 	cleanupAndEnable()
 
-	-- Re-apply after every reset/respawn
 	player.CharacterAdded:Connect(function()
 		task.wait(0.25)
 		cleanupAndEnable()
 	end)
 
-	-- Also catch a new DisableRESET if it gets cloned into PlayerGui later
 	local playerGui = player:FindFirstChildOfClass("PlayerGui") or player:WaitForChild("PlayerGui")
 	playerGui.ChildAdded:Connect(function(child)
 		if child.Name == "DisableRESET" then
@@ -2519,7 +2364,7 @@ local function runResetButton()
 	loaded("Reset Button")
 end
 
-task.spawn(runPixelChat)
+task.spawn(runChat)
 task.spawn(runHealthBars)
 task.spawn(runLobbyMusic)
 task.spawn(runMusicReplacer)
