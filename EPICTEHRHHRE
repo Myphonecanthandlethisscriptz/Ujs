@@ -6,6 +6,9 @@
 
 local StarterGui = game:GetService("StarterGui")
 
+-- Lets the chat part hand each finished message (with its recovered text) to the bubble part
+local ChatBridge = {}
+
 -- Shows "<name> (check mark)" as a Roblox notification when a part has finished loading
 local CHECK = string.char(226, 156, 148)
 local function loaded(name)
@@ -286,6 +289,7 @@ local function runPixelChat()
 	local chatVisible = true
 	local mutedUserIds: { [number]: boolean } = {}
 	local pendingOwn: { string } = {}
+	local echoWait: { any } = {}
 
 	local function setChatVisible(visible: boolean)
 		chatVisible = visible
@@ -418,6 +422,15 @@ local function runPixelChat()
 				if #pendingOwn > 10 then
 					table.remove(pendingOwn, 1)
 				end
+				local token = {}
+				table.insert(echoWait, token)
+				task.delay(5, function()
+					local index = table.find(echoWait, token)
+					if index then
+						table.remove(echoWait, index)
+						appendMessage("SYS", "The game's chat did not send your message back, so other players probably cannot see it.", Color3.fromRGB(255, 110, 110))
+					end
+				end)
 			end
 			local ok = pcall(function()
 				say:FireServer(raw, "All")
@@ -594,6 +607,9 @@ local function runPixelChat()
 					end
 
 					local isMe = sender ~= nil and sender == localPlayer
+					if isMe and #echoWait > 0 then
+						table.remove(echoWait, 1)
+					end
 
 					-- 1) the normal field, 2) other common field names, 3) text cached from OnNewMessage
 					local text = ""
@@ -650,6 +666,11 @@ local function runPixelChat()
 					end
 
 					appendMessage(prefix, text, getPlayerNameColor(type(userId) == "number" and userId or nil))
+
+					-- bubbles use exactly the same text as this chat box (ChatBridge only exists in the combined script)
+					if sender and ChatBridge and ChatBridge.onPlayerMessage then
+						ChatBridge.onPlayerMessage(sender, text, data.MessageType)
+					end
 				end)
 			end)
 
@@ -2297,37 +2318,12 @@ local function runBubbleChat()
 	if not v169 then
 	    return
 	end
-	local v170 = v169:WaitForChild("OnMessageDoneFiltering")
-	v169:WaitForChild("OnNewMessage").OnClientEvent:Connect(function(p171, _)
-	    -- upvalues: (ref) v_u_5, (copy) v_u_64
-	    if checkAllowedMessageType(p171) then
-	        local v172 = findPlayer(p171.FromSpeaker)
-	        if v172 then
-	            if p171.IsFiltered and p171.FromSpeaker ~= v_u_5.Name or p171.FromSpeaker == v_u_5.Name and not v_u_64:ShowOwnFilteredMessage() then
-	                v_u_64:OnPlayerChatMessage(v172, p171.Message, nil)
-	            end
-	        else
-	            return
-	        end
-	    else
-	        return
+	-- Messages come from the chat part (ChatBridge), so bubbles show exactly the text the chat box shows
+	ChatBridge.onPlayerMessage = function(player, text, messageType)
+	    if checkAllowedMessageType({ MessageType = messageType or "Message" }) then
+	        v_u_64:OnPlayerChatMessage(player, text, nil)
 	    end
-	end)
-	v170.OnClientEvent:Connect(function(p173, _)
-	    -- upvalues: (ref) v_u_5, (copy) v_u_64
-	    if checkAllowedMessageType(p173) then
-	        local v174 = findPlayer(p173.FromSpeaker)
-	        if v174 then
-	            if p173.FromSpeaker ~= v_u_5.Name or v_u_64:ShowOwnFilteredMessage() then
-	                v_u_64:OnPlayerChatMessage(v174, p173.Message, nil)
-	            end
-	        else
-	            return
-	        end
-	    else
-	        return
-	    end
-	end)
+	end
 
 	loaded("Bubble Chat")
 end
