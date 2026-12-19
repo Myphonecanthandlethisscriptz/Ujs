@@ -101,7 +101,7 @@ local function runPixelChat()
 
 
 	-- Chat ScreenGui positioned right below topbar
-	local START_POS = UDim2.fromOffset(4, 46)
+	local START_POS = UDim2.fromOffset(4, 58)
 	local START_SIZE = UDim2.fromOffset(560, 250)
 
 	local screenGui = Instance.new("ScreenGui")
@@ -119,23 +119,12 @@ local function runPixelChat()
 	container.Visible = true
 	container.Parent = screenGui
 
-	-- Top drag strip
-	local dragHandle = Instance.new("TextButton")
-	dragHandle.Name = "DragHandle"
-	dragHandle.Position = UDim2.fromOffset(0, 0)
-	dragHandle.Size = UDim2.new(1, 0, 0, 12)
-	dragHandle.BackgroundTransparency = 1
-	dragHandle.AutoButtonColor = false
-	dragHandle.Active = true
-	dragHandle.Text = ""
-	dragHandle.ZIndex = 5
-	dragHandle.Parent = container
 
 	-- Log box
 	local logFrame = Instance.new("ScrollingFrame")
 	logFrame.Name = "MessageLog"
-	logFrame.Position = UDim2.fromOffset(0, 12)
-	logFrame.Size = UDim2.new(1, 0, 1, -48)
+	logFrame.Position = UDim2.fromOffset(0, 0)
+	logFrame.Size = UDim2.new(1, 0, 1, -36)
 	logFrame.BackgroundColor3 = PANEL_COLOR
 	logFrame.BackgroundTransparency = PANEL_TRANSPARENCY
 	logFrame.BorderSizePixel = 0
@@ -216,30 +205,17 @@ local function runPixelChat()
 	resizeBox.ScaleType = Enum.ScaleType.Stretch
 	resizeBox.Parent = bottomRow
 
-	-- Dragging and resizing strictly gated to holding MouseButton1/Touch on the handle
-	local dragging = false
+	-- Resizing (the corner box) only works while holding MouseButton1/Touch on it
 	local resizing = false
 	local pointerStart = Vector2.zero
-	local startPos = START_POS
 	local startSize = START_SIZE
 
 	local function stopDragOrResize()
-		dragging = false
 		resizing = false
 	end
 
-	dragHandle.InputBegan:Connect(function(input: InputObject)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			resizing = false
-			dragging = true
-			pointerStart = Vector2.new(input.Position.X, input.Position.Y)
-			startPos = container.Position
-		end
-	end)
-
 	resizeBox.InputBegan:Connect(function(input: InputObject)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = false
 			resizing = true
 			pointerStart = Vector2.new(input.Position.X, input.Position.Y)
 			startSize = container.Size
@@ -247,7 +223,7 @@ local function runPixelChat()
 	end)
 
 	UserInputService.InputChanged:Connect(function(input: InputObject)
-		if not dragging and not resizing then
+		if not resizing then
 			return
 		end
 		if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then
@@ -264,12 +240,7 @@ local function runPixelChat()
 		local now = Vector2.new(input.Position.X, input.Position.Y)
 		local delta = now - pointerStart
 
-		if dragging then
-			container.Position = UDim2.fromOffset(
-				math.max(0, startPos.X.Offset + delta.X),
-				math.max(0, startPos.Y.Offset + delta.Y)
-			)
-		elseif resizing then
+		if resizing then
 			local newW = math.clamp(startSize.X.Offset + delta.X, 260, 900)
 			local newH = math.clamp(startSize.Y.Offset + delta.Y, 120, 650)
 			container.Size = UDim2.fromOffset(newW, newH)
@@ -595,6 +566,15 @@ local function runPixelChat()
 								seenChannels[channelData[1]] = true
 							end
 						end
+						-- show once which chat channels you are in (messages go to "All" when you are in it)
+						local names = {}
+						for name in pairs(seenChannels) do
+							table.insert(names, name)
+						end
+						table.sort(names)
+						if #names > 0 then
+							appendMessage("SYS", "Your chat channels: " .. table.concat(names, ", ") .. " (sending to '" .. pickChannel() .. "')", SYS_BLUE)
+						end
 					end
 				end
 			end)
@@ -798,6 +778,26 @@ local function runPixelChat()
 		end)
 		if ok and canChat == false then
 			appendMessage("SYS", "Roblox says your account cannot chat, so other players will not see your messages.", RED)
+		end
+	end)
+
+	-- Test Roblox's text filter the way the chat server uses it. If it returns nothing for your text,
+	-- other players receive nothing (this is a Roblox account limit, not something a script can change).
+	task.spawn(function()
+		local ok, results = pcall(function()
+			local filtered = game:GetService("TextService"):FilterStringAsync("hello", localPlayer.UserId)
+			local broadcast = filtered:GetNonChatStringForBroadcastAsync()
+			local toOther = nil
+			for _, other in ipairs(Players:GetPlayers()) do
+				if other ~= localPlayer then
+					toOther = filtered:GetChatForUserAsync(other.UserId)
+					break
+				end
+			end
+			return { broadcast, toOther }
+		end)
+		if ok and type(results) == "table" and (results[1] == "" or results[2] == "") then
+			appendMessage("SYS", "Roblox's text filter returns nothing for your messages, so other players will see nothing. This usually means your account is not allowed to chat.", RED)
 		end
 	end)
 
