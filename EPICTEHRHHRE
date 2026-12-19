@@ -290,6 +290,7 @@ local function runPixelChat()
 	local mutedUserIds: { [number]: boolean } = {}
 	local pendingOwn: { string } = {}
 	local echoWait: { any } = {}
+	local seenChannels: { [string]: boolean } = {}
 
 	local function setChatVisible(visible: boolean)
 		chatVisible = visible
@@ -411,12 +412,28 @@ local function runPixelChat()
 		return list
 	end
 
+	-- Which channel public messages are sent to. Normally "All", but some (older) games name their main channel differently.
+	local function pickChannel()
+		if seenChannels["All"] then
+			return "All"
+		end
+		for name in pairs(seenChannels) do
+			local lower = string.lower(name)
+			local special = lower == "system" or string.sub(lower, 1, 4) == "team" or string.sub(lower, 1, 3) == "to " or string.sub(lower, 1, 7) == "whisper"
+			if not special then
+				return name
+			end
+		end
+		return "All"
+	end
+
 	local function trySend(raw)
 		local events = ReplicatedStorage:FindFirstChild("DefaultChatSystemChatEvents")
 		local say = events and events:FindFirstChild("SayMessageRequest")
 		local legacyOk = say ~= nil and say:IsA("RemoteEvent")
 
 		local function sendLegacy()
+			local channel = pickChannel()
 			if string.sub(raw, 1, 1) ~= "/" then
 				table.insert(pendingOwn, raw)
 				if #pendingOwn > 10 then
@@ -428,12 +445,12 @@ local function runPixelChat()
 					local index = table.find(echoWait, token)
 					if index then
 						table.remove(echoWait, index)
-						appendMessage("SYS", "The game's chat did not send your message back, so other players probably cannot see it.", Color3.fromRGB(255, 110, 110))
+						appendMessage("SYS", "The game's chat did not send your message back (sent to channel '" .. channel .. "'), so other players probably cannot see it.", Color3.fromRGB(255, 110, 110))
 					end
 				end)
 			end
 			local ok = pcall(function()
-				say:FireServer(raw, "All")
+				say:FireServer(raw, channel)
 			end)
 			return ok
 		end
@@ -566,6 +583,23 @@ local function runPixelChat()
 			local textById = {}
 			local debugShown = 0
 
+			-- learn which channels exist (the main one is normally "All")
+			task.spawn(function()
+				local init = events:FindFirstChild("GetInitDataRequest")
+				if init and init:IsA("RemoteFunction") then
+					local ok, initData = pcall(function()
+						return init:InvokeServer()
+					end)
+					if ok and type(initData) == "table" and type(initData.Channels) == "table" then
+						for _, channelData in pairs(initData.Channels) do
+							if type(channelData) == "table" and type(channelData[1]) == "string" then
+								seenChannels[channelData[1]] = true
+							end
+						end
+					end
+				end
+			end)
+
 			-- OnNewMessage often carries the text before the "done filtering" event does
 			task.spawn(function()
 				local onNew = events:WaitForChild("OnNewMessage", 15)
@@ -659,6 +693,9 @@ local function runPixelChat()
 
 					local name = sender and sender.DisplayName or tostring(data.FromSpeaker or "")
 					local channel = data.OriginalChannel
+					if type(channel) == "string" then
+						seenChannels[channel] = true
+					end
 
 					local prefix = name
 					if type(channel) == "string" and channel ~= "All" and channel ~= "System" then
@@ -1698,8 +1735,8 @@ local function runBubbleChat()
 	    return UserSettings():IsUserFeatureEnabled("UserChatNewMessageLengthCheck")
 	end)
 	local v_u_12 = v10 and v11
-	local v_u_13 = Enum.Font.SourceSans
-	local v_u_14 = 24
+	local v_u_13 = Enum.Font.Arcade -- pixel font
+	local v_u_14 = 18 -- text size (bubble heights below follow it)
 	local v_u_15 = not v_u_12 and 124 or 128 - utf8.len(utf8.nfcnormalize("...")) - 1
 	local v_u_16 = {
 	    ["WHITE"] = "dub",
@@ -2165,13 +2202,13 @@ local function runBubbleChat()
 	            v_u_129.Parent = v_u_128
 	            v_u_128.Parent = v127.BillboardFrame
 	            p123.RenderBubble = v_u_128
-	            local v130 = v_u_4:GetTextSize(v_u_129.Text, 24, v_u_13, Vector2.new(400, 250))
+	            local v130 = v_u_4:GetTextSize(v_u_129.Text, v_u_14, v_u_13, Vector2.new(400, 250))
 	            local v131 = (v130.X + 30) / 400
 	            local v132 = math.max(v131, 0.1)
-	            local v133 = v130.Y / 24
+	            local v133 = v130.Y / v_u_14
 	            v_u_128.Size = UDim2.new(0, 0, 0, 0)
 	            v_u_128.Position = UDim2.new(0.5, 0, 1, 0)
-	            local v134 = v133 * 34
+	            local v134 = v133 * (v_u_14 + 10)
 	            tweenGui(v_u_128, { Size = UDim2.new(v132, 0, 0, v134), Position = UDim2.new((1 - v132) / 2, 0, 1, -v134) }, Enum.EasingStyle.Elastic, Enum.EasingDirection.Out, 0.1, function()
 	                -- upvalues: (copy) v_u_129
 	                v_u_129.Visible = true
