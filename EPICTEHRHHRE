@@ -771,19 +771,24 @@ local function runPixelChat()
 		end
 	end)
 
-	-- If Roblox itself blocks this account from chatting, other players never see its messages (no script can change that)
+	-- Account check: can this account chat, and what does Roblox's text filter give back for it?
+	-- Always shows one line, so you can see the real result (red = a problem that no script can fix).
 	task.spawn(function()
-		local ok, canChat = pcall(function()
+		local canChat = "unknown"
+		local okA, resA = pcall(function()
 			return TextChatService:CanUserChatAsync(localPlayer.UserId)
 		end)
-		if ok and canChat == false then
-			appendMessage("SYS", "Roblox says your account cannot chat, so other players will not see your messages.", RED)
+		if okA then
+			canChat = tostring(resA)
+		else
+			local okB, resB = pcall(function()
+				return game:GetService("Chat"):CanUserChatAsync(localPlayer.UserId)
+			end)
+			if okB then
+				canChat = tostring(resB)
+			end
 		end
-	end)
 
-	-- Test Roblox's text filter the way the chat server uses it. If it returns nothing for your text,
-	-- other players receive nothing (this is a Roblox account limit, not something a script can change).
-	task.spawn(function()
 		local ok, results = pcall(function()
 			local filtered = game:GetService("TextService"):FilterStringAsync("hello", localPlayer.UserId)
 			local broadcast = filtered:GetNonChatStringForBroadcastAsync()
@@ -796,9 +801,24 @@ local function runPixelChat()
 			end
 			return { broadcast, toOther }
 		end)
-		if ok and type(results) == "table" and (results[1] == "" or results[2] == "") then
-			appendMessage("SYS", "Roblox's text filter returns nothing for your messages, so other players will see nothing. This usually means your account is not allowed to chat.", RED)
+
+		local filterText
+		local bad = canChat == "false"
+		if ok and type(results) == "table" then
+			filterText = "filter test: to everyone '" .. tostring(results[1]) .. "'"
+			if results[2] ~= nil then
+				filterText = filterText .. ", to another player '" .. tostring(results[2]) .. "'"
+			else
+				filterText = filterText .. " (no other player here to test with)"
+			end
+			if results[1] == "" or results[2] == "" then
+				bad = true
+			end
+		else
+			filterText = "filter test could not run (" .. tostring(results) .. ")"
 		end
+
+		appendMessage("SYS", "Account check: can chat = " .. canChat .. "; " .. filterText, bad and RED or SYS_BLUE)
 	end)
 
 	-- Roblox's regular chat button now shows/hides this window.
