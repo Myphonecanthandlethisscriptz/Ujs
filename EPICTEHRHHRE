@@ -755,6 +755,16 @@ local function runPixelChat()
 		end
 	end)
 
+	-- If Roblox itself blocks this account from chatting, other players never see its messages (no script can change that)
+	task.spawn(function()
+		local ok, canChat = pcall(function()
+			return TextChatService:CanUserChatAsync(localPlayer.UserId)
+		end)
+		if ok and canChat == false then
+			appendMessage("SYS", "Roblox says your account cannot chat, so other players will not see your messages.", RED)
+		end
+	end)
+
 	-- Roblox's regular chat button now shows/hides this window.
 	-- Roblox's chat stays enabled (so its button exists) but its own window is kept hidden.
 	-- Keep Roblox's default chat UI permanently hidden, in BOTH chat systems (legacy and TextChatService).
@@ -1798,6 +1808,7 @@ local function runBubbleChat()
 	    v37.ScaleType = Enum.ScaleType.Slice
 	    v37.SliceCenter = p36
 	    v37.Image = "rbxasset://textures/" .. tostring(p35) .. ".png"
+	    v37.ImageColor3 = Color3.fromRGB(0, 0, 0)
 	    v37.BackgroundTransparency = 1
 	    v37.BorderSizePixel = 0
 	    v37.Size = UDim2.new(1, 0, 1, 0)
@@ -1808,6 +1819,7 @@ local function runBubbleChat()
 	    local v40 = Instance.new("ImageLabel")
 	    v40.Name = "ChatBubbleTail"
 	    v40.Image = "rbxasset://textures/ui/dialog_tail.png"
+	    v40.ImageColor3 = Color3.fromRGB(0, 0, 0)
 	    v40.BackgroundTransparency = 1
 	    v40.BorderSizePixel = 0
 	    v40.Position = p38
@@ -2048,7 +2060,7 @@ local function runBubbleChat()
 	    v102.ClipsDescendants = true
 	    v102.TextWrapped = true
 	    v102.TextSize = v_u_14
-	    v102.TextColor3 = Color3.fromRGB(57, 59, 61)
+	    v102.TextColor3 = Color3.fromRGB(255, 255, 255)
 	    v102.TextTransparency = 0
 	    v102.ZIndex = 2
 	    v102.Text = p100
