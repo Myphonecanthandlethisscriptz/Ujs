@@ -1,4 +1,4 @@
--- Pixel chat + overhead health bars + old lobby music + music replacer + bubble chat, in one script.
+-- Pixel chat + overhead health bars + old lobby music + music replacer + bubble chat + black bubbles, in one script.
 -- The parts run separately: if one fails or exits early (for example the chat is skipped in a blocked game,
 -- the health bars part doesn't find the Health GUI, the bubble chat finds no old-style chat, or the lobby music
 -- part finds no audio files),
@@ -2340,8 +2340,70 @@ local function runBubbleChat()
 	loaded("Bubble Chat")
 end
 
+-- ========== PART 6: BLACK BUBBLES (recolors every bubble on your screen) ==========
+local function runBlackBubbles()
+	local Players = game:GetService("Players")
+	local TextChatService = game:GetService("TextChatService")
+
+	local BLACK = Color3.fromRGB(0, 0, 0)
+	local WHITE = Color3.fromRGB(255, 255, 255)
+
+	local localPlayer = Players.LocalPlayer
+	local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui") or localPlayer:WaitForChild("PlayerGui")
+
+	-- Old-style chat: every bubble on your screen (the game's own, other players', and bubbles made later)
+	-- lives inside a ScreenGui called "BubbleChat". Bubble shapes become black, the text becomes white.
+	local function recolor(inst)
+		if inst:IsA("ImageLabel") then
+			local n = inst.Name
+			if n == "ChatBubble" or n == "ChatBubbleTail" or n == "SmallTalkBubble" then
+				inst.ImageColor3 = BLACK
+			end
+		elseif inst:IsA("TextLabel") and inst.Name == "BubbleText" then
+			inst.TextColor3 = WHITE
+		end
+	end
+
+	local watched = setmetatable({}, { __mode = "k" })
+	local function watch(gui)
+		if watched[gui] then
+			return
+		end
+		watched[gui] = true
+		for _, descendant in ipairs(gui:GetDescendants()) do
+			recolor(descendant)
+		end
+		gui.DescendantAdded:Connect(recolor)
+	end
+
+	for _, child in ipairs(playerGui:GetChildren()) do
+		if child.Name == "BubbleChat" then
+			watch(child)
+		end
+	end
+	playerGui.ChildAdded:Connect(function(child)
+		if child.Name == "BubbleChat" then
+			watch(child)
+		end
+	end)
+
+	-- New chat (TextChatService): Roblox's own bubbles can be recolored through their settings
+	task.spawn(function()
+		local config = TextChatService:WaitForChild("BubbleChatConfiguration", 10)
+		if config then
+			pcall(function()
+				config.BackgroundColor3 = BLACK
+				config.TextColor3 = WHITE
+			end)
+		end
+	end)
+
+	loaded("Black Bubbles")
+end
+
 task.spawn(runPixelChat)
 task.spawn(runHealthBars)
 task.spawn(runLobbyMusic)
 task.spawn(runMusicReplacer)
 task.spawn(runBubbleChat)
+task.spawn(runBlackBubbles)
