@@ -394,6 +394,14 @@ local function runChat()
 					end
 				end)
 			end
+			local okChat = pcall(function()
+				Players:Chat(raw)
+			end)
+			if not okChat then
+				pcall(function()
+					localPlayer:Chat(raw)
+				end)
+			end
 			local ok = pcall(function()
 				say:FireServer(raw, channel)
 			end)
