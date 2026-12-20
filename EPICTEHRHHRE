@@ -943,9 +943,6 @@ local function runChat()
 
 		if IS_LEGACY then
 			playerGui:WaitForChild("Chat", 15)
-			pcall(function()
-				game:GetService("Chat").BubbleChatEnabled = false
-			end)
 		else
 			TextChatService:WaitForChild("ChatWindowConfiguration", 15)
 		end
