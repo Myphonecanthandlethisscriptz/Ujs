@@ -731,51 +731,56 @@ local function runChat()
 	end)
 
 	task.spawn(function()
-		local canChat = "unknown"
-		local okA, resA = pcall(function()
-			return TextChatService:CanUserChatAsync(localPlayer.UserId)
-		end)
-		if okA then
-			canChat = tostring(resA)
-		else
+		local state = { canChat = "no answer", filter = "no answer" }
+
+		task.spawn(function()
+			local okA, resA = pcall(function()
+				return TextChatService:CanUserChatAsync(localPlayer.UserId)
+			end)
+			if okA then
+				state.canChat = tostring(resA)
+				return
+			end
 			local okB, resB = pcall(function()
 				return game:GetService("Chat"):CanUserChatAsync(localPlayer.UserId)
 			end)
 			if okB then
-				canChat = tostring(resB)
+				state.canChat = tostring(resB)
+			else
+				state.canChat = "unknown"
 			end
-		end
-
-		local ok, results = pcall(function()
-			local filtered = game:GetService("TextService"):FilterStringAsync("hello", localPlayer.UserId)
-			local broadcast = filtered:GetNonChatStringForBroadcastAsync()
-			local toOther = nil
-			for _, other in ipairs(Players:GetPlayers()) do
-				if other ~= localPlayer then
-					toOther = filtered:GetChatForUserAsync(other.UserId)
-					break
-				end
-			end
-			return { broadcast, toOther }
 		end)
 
-		local filterText
-		local bad = canChat == "false"
-		if ok and type(results) == "table" then
-			filterText = "filter test: to everyone '" .. tostring(results[1]) .. "'"
-			if results[2] ~= nil then
-				filterText = filterText .. ", to another player '" .. tostring(results[2]) .. "'"
+		task.spawn(function()
+			local ok, results = pcall(function()
+				local filtered = game:GetService("TextService"):FilterStringAsync("hello", localPlayer.UserId)
+				local broadcast = filtered:GetNonChatStringForBroadcastAsync()
+				local toOther = nil
+				for _, other in ipairs(Players:GetPlayers()) do
+					if other ~= localPlayer then
+						toOther = filtered:GetChatForUserAsync(other.UserId)
+						break
+					end
+				end
+				return { broadcast, toOther }
+			end)
+			if ok and type(results) == "table" then
+				local text = "to everyone '" .. tostring(results[1]) .. "'"
+				if results[2] ~= nil then
+					text = text .. ", to another player '" .. tostring(results[2]) .. "'"
+				else
+					text = text .. " (no other player here to test with)"
+				end
+				state.filter = text
+				state.filterEmpty = results[1] == "" or results[2] == ""
 			else
-				filterText = filterText .. " (no other player here to test with)"
+				state.filter = "could not run (" .. tostring(results) .. ")"
 			end
-			if results[1] == "" or results[2] == "" then
-				bad = true
-			end
-		else
-			filterText = "filter test could not run (" .. tostring(results) .. ")"
-		end
+		end)
 
-		appendMessage("SYS", "Account check: can chat = " .. canChat .. "; " .. filterText, bad and RED or SYS_BLUE)
+		task.wait(6)
+		local bad = state.canChat == "false" or state.filterEmpty == true
+		appendMessage("SYS", "Account check: can chat = " .. state.canChat .. "; filter test: " .. state.filter, bad and RED or SYS_BLUE)
 	end)
 
 	local lockedOff = setmetatable({}, { __mode = "k" })
