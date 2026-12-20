@@ -377,23 +377,34 @@ local function runChat()
 		local say = events and events:FindFirstChild("SayMessageRequest")
 		local legacyOk = say ~= nil and say:IsA("RemoteEvent")
 
-		local function sendLegacy()
-			local channel = pickChannel()
-			if string.sub(raw, 1, 1) ~= "/" then
-				table.insert(pendingOwn, raw)
-				if #pendingOwn > 10 then
-					table.remove(pendingOwn, 1)
-				end
-				local token = {}
-				table.insert(echoWait, token)
-				task.delay(5, function()
-					local index = table.find(echoWait, token)
-					if index then
-						table.remove(echoWait, index)
-						appendMessage("SYS", "The game's chat did not send your message back (sent to channel '" .. channel .. "'), so other players probably cannot see it.", Color3.fromRGB(255, 110, 110))
-					end
-				end)
+		local function sendViaChatBar()
+			if not getconnections then
+				return false
 			end
+			local gui = playerGui:FindFirstChild("Chat")
+			local box = gui and gui:FindFirstChild("ChatBar", true)
+			if not (box and box:IsA("TextBox")) then
+				return false
+			end
+			local okConns, conns = pcall(getconnections, box.FocusLost)
+			if not okConns or type(conns) ~= "table" or #conns == 0 then
+				return false
+			end
+			box.Text = raw
+			local fired = false
+			for _, conn in ipairs(conns) do
+				local ok = pcall(function()
+					conn:Fire(true, nil)
+				end)
+				if not ok and type(conn.Function) == "function" then
+					ok = pcall(conn.Function, true, nil)
+				end
+				fired = fired or ok
+			end
+			return fired
+		end
+
+		local function sendDirect(channel)
 			local okChat = pcall(function()
 				Players:Chat(raw)
 			end)
@@ -406,6 +417,37 @@ local function runChat()
 				say:FireServer(raw, channel)
 			end)
 			return ok
+		end
+
+		local function sendLegacy()
+			local channel = pickChannel()
+			local viaBar = sendViaChatBar()
+			if string.sub(raw, 1, 1) ~= "/" then
+				table.insert(pendingOwn, raw)
+				if #pendingOwn > 10 then
+					table.remove(pendingOwn, 1)
+				end
+				local token = {}
+				table.insert(echoWait, token)
+				if viaBar then
+					task.delay(3, function()
+						if table.find(echoWait, token) then
+							sendDirect(channel)
+						end
+					end)
+				end
+				task.delay(7, function()
+					local index = table.find(echoWait, token)
+					if index then
+						table.remove(echoWait, index)
+						appendMessage("SYS", "The game's chat did not send your message back (sent to channel '" .. channel .. "'), so other players probably cannot see it.", Color3.fromRGB(255, 110, 110))
+					end
+				end)
+			end
+			if viaBar then
+				return true
+			end
+			return sendDirect(channel)
 		end
 
 		if IS_LEGACY and legacyOk then
