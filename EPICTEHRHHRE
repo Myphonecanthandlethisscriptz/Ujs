@@ -358,6 +358,14 @@ local function runChat()
 		return list
 	end
 
+	local sendNotes = 0
+	local function note(text)
+		if sendNotes < 6 then
+			sendNotes += 1
+			appendMessage("SYS", text, Color3.fromRGB(150, 150, 150))
+		end
+	end
+
 	local function pickChannel()
 		if seenChannels["All"] then
 			return "All"
@@ -422,12 +430,17 @@ local function runChat()
 		local function sendLegacy()
 			local channel = pickChannel()
 			local viaBar = sendViaChatBar()
+			if viaBar then
+				note("sending through the game's own chat bar (channel '" .. channel .. "')")
+			else
+				note("sending directly (channel '" .. channel .. "')")
+			end
 			if string.sub(raw, 1, 1) ~= "/" then
 				table.insert(pendingOwn, raw)
 				if #pendingOwn > 10 then
 					table.remove(pendingOwn, 1)
 				end
-				local token = {}
+				local token = { t = os.clock() }
 				table.insert(echoWait, token)
 				if viaBar then
 					task.delay(3, function()
@@ -594,6 +607,19 @@ local function runChat()
 				end
 			end)
 
+			for _, eventName in ipairs({ "OnMuted", "OnUnmuted" }) do
+				task.spawn(function()
+					local muteEvent = events:WaitForChild(eventName, 10)
+					if muteEvent and muteEvent:IsA("RemoteEvent") then
+						muteEvent.OnClientEvent:Connect(function(channelName)
+							local muted = eventName == "OnMuted"
+							local word = muted and "muted" or "unmuted"
+							appendMessage("SYS", "You are now " .. word .. " in channel '" .. tostring(channelName) .. "'.", muted and RED or SYS_BLUE)
+						end)
+					end
+				end)
+			end
+
 			task.spawn(function()
 				local onNew = events:WaitForChild("OnNewMessage", 15)
 				if onNew and onNew:IsA("RemoteEvent") then
@@ -635,7 +661,10 @@ local function runChat()
 
 					local isMe = sender ~= nil and sender == localPlayer
 					if isMe and #echoWait > 0 then
-						table.remove(echoWait, 1)
+						local sentToken = table.remove(echoWait, 1)
+						if type(sentToken) == "table" and sentToken.t then
+							note("the game sent your message back after " .. string.format("%.1f", os.clock() - sentToken.t) .. " seconds")
+						end
 					end
 
 					local text = ""
@@ -994,6 +1023,85 @@ local function runHealthBars()
 		end)
 	end
 
+	local templateSignature = {}
+	local signatureSize = 0
+	for _, d in ipairs(template:GetDescendants()) do
+		if not d:IsA("LuaSourceContainer") then
+			local key = d.Name .. "|" .. d.ClassName
+			if not templateSignature[key] then
+				templateSignature[key] = true
+				signatureSize += 1
+			end
+		end
+	end
+
+	local function matchesTemplate(gui)
+		if signatureSize == 0 then
+			return false
+		end
+		local found = {}
+		for _, d in ipairs(gui:GetDescendants()) do
+			found[d.Name .. "|" .. d.ClassName] = true
+		end
+		for key in pairs(templateSignature) do
+			if not found[key] then
+				return false
+			end
+		end
+		return true
+	end
+
+	local function purgeDuplicates(character)
+		local candidates = {}
+		local function consider(gui)
+			if (gui:IsA("BillboardGui") or gui:IsA("SurfaceGui")) and matchesTemplate(gui) then
+				table.insert(candidates, gui)
+			end
+		end
+		for _, d in ipairs(character:GetDescendants()) do
+			consider(d)
+		end
+		local localGui = Players.LocalPlayer and Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+		if localGui then
+			for _, d in ipairs(localGui:GetDescendants()) do
+				if d:IsA("BillboardGui") and d.Adornee and d.Adornee:IsDescendantOf(character) then
+					consider(d)
+				end
+			end
+		end
+		if #candidates <= 1 then
+			return
+		end
+		local winner = nil
+		local winnerTime = math.huge
+		for _, gui in ipairs(candidates) do
+			local created = gui:GetAttribute("BarCreated")
+			if type(created) == "number" and created < winnerTime then
+				winner = gui
+				winnerTime = created
+			end
+		end
+		if not winner then
+			winner = candidates[1]
+		end
+		for _, gui in ipairs(candidates) do
+			if gui ~= winner then
+				gui:Destroy()
+			end
+		end
+	end
+
+	local function watchBar(gui, character)
+		gui:SetAttribute("BarCreated", os.clock())
+		purgeDuplicates(character)
+		task.spawn(function()
+			while gui.Parent and character.Parent do
+				task.wait(1)
+				purgeDuplicates(character)
+			end
+		end)
+	end
+
 	local function isVisibleBar(d)
 		return d:IsA("GuiObject") and not d:IsA("TextLabel") and not d:IsA("TextButton") and d.BackgroundTransparency < 1
 	end
@@ -1265,11 +1373,6 @@ local function runHealthBars()
 	end
 
 	local function buildBar(player, character, head)
-		local old = head:FindFirstChild("HealthBillboard")
-		if old then
-			old:Destroy()
-		end
-
 		local copy = template:Clone()
 		if not copy then
 			error("could not clone " .. template.Name)
@@ -1280,6 +1383,7 @@ local function runHealthBars()
 			copy.Adornee = head
 			copy.Parent = head
 			finish(copy, character, player, "put straight on the head")
+			watchBar(copy, character)
 			return
 		end
 
@@ -1299,6 +1403,7 @@ local function runHealthBars()
 		clone:Destroy()
 		billboard.Parent = head
 		finish(billboard, character, player, "converted to a BillboardGui")
+		watchBar(billboard, character)
 	end
 
 	local function attachInner(player, character)
