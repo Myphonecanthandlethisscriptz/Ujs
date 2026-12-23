@@ -302,7 +302,6 @@ local function runChat()
 
 		if lower == "/clear" then
 			clearChatLog()
-			appendMessage("SYS", "Chat cleared.", Color3.fromRGB(140, 220, 255))
 			return true
 		end
 
@@ -356,14 +355,6 @@ local function runChat()
 			end
 		end
 		return list
-	end
-
-	local sendNotes = 0
-	local function note(text)
-		if sendNotes < 6 then
-			sendNotes += 1
-			appendMessage("SYS", text, Color3.fromRGB(150, 150, 150))
-		end
 	end
 
 	local function pickChannel()
@@ -430,11 +421,6 @@ local function runChat()
 		local function sendLegacy()
 			local channel = pickChannel()
 			local viaBar = sendViaChatBar()
-			if viaBar then
-				note("sending through the game's own chat bar (channel '" .. channel .. "')")
-			else
-				note("sending directly (channel '" .. channel .. "')")
-			end
 			if string.sub(raw, 1, 1) ~= "/" then
 				table.insert(pendingOwn, raw)
 				if #pendingOwn > 10 then
@@ -461,10 +447,6 @@ local function runChat()
 				return true
 			end
 			return sendDirect(channel)
-		end
-
-		if IS_LEGACY and legacyOk then
-			return sendLegacy()
 		end
 
 		for _, ch in ipairs(getSendChannels()) do
@@ -552,7 +534,7 @@ local function runChat()
 
 	local WHITE = Color3.fromRGB(255, 255, 255)
 	local RED = Color3.fromRGB(255, 110, 110)
-	local SYS_BLUE = Color3.fromRGB(140, 220, 255)
+	local SYS_COLOR = Color3.fromRGB(255, 255, 255)
 
 	local AMP = string.char(38)
 	local function stripLocalization(text)
@@ -595,14 +577,6 @@ local function runChat()
 								seenChannels[channelData[1]] = true
 							end
 						end
-						local names = {}
-						for name in pairs(seenChannels) do
-							table.insert(names, name)
-						end
-						table.sort(names)
-						if #names > 0 then
-							appendMessage("SYS", "Your chat channels: " .. table.concat(names, ", ") .. " (sending to '" .. pickChannel() .. "')", SYS_BLUE)
-						end
 					end
 				end
 			end)
@@ -612,9 +586,9 @@ local function runChat()
 					local muteEvent = events:WaitForChild(eventName, 10)
 					if muteEvent and muteEvent:IsA("RemoteEvent") then
 						muteEvent.OnClientEvent:Connect(function(channelName)
-							local muted = eventName == "OnMuted"
-							local word = muted and "muted" or "unmuted"
-							appendMessage("SYS", "You are now " .. word .. " in channel '" .. tostring(channelName) .. "'.", muted and RED or SYS_BLUE)
+							if eventName == "OnMuted" then
+								appendMessage("SYS", "You are now muted in channel '" .. tostring(channelName) .. "'.", RED)
+							end
 						end)
 					end
 				end)
@@ -661,10 +635,7 @@ local function runChat()
 
 					local isMe = sender ~= nil and sender == localPlayer
 					if isMe and #echoWait > 0 then
-						local sentToken = table.remove(echoWait, 1)
-						if type(sentToken) == "table" and sentToken.t then
-							note("the game sent your message back after " .. string.format("%.1f", os.clock() - sentToken.t) .. " seconds")
-						end
+						table.remove(echoWait, 1)
 					end
 
 					local text = ""
@@ -739,7 +710,7 @@ local function runChat()
 					if type(data) ~= "table" or type(data.Message) ~= "string" then
 						return
 					end
-					local color = SYS_BLUE
+					local color = SYS_COLOR
 					local extra = data.ExtraData
 					if type(extra) == "table" and typeof(extra.ChatColor) == "Color3" then
 						color = extra.ChatColor
@@ -784,7 +755,7 @@ local function runChat()
 					displayName = "[" .. (string.gsub(channel.Name, "^RBX", "")) .. "] " .. displayName
 				end
 			else
-				lineColor = SYS_BLUE
+				lineColor = SYS_COLOR
 			end
 
 			appendMessage(displayName, text, lineColor)
@@ -807,59 +778,6 @@ local function runChat()
 		if not chatHooked then
 			appendMessage("SYS", "No supported chat system found (this game may use a custom chat).", RED)
 		end
-	end)
-
-	task.spawn(function()
-		local state = { canChat = "no answer", filter = "no answer" }
-
-		task.spawn(function()
-			local okA, resA = pcall(function()
-				return TextChatService:CanUserChatAsync(localPlayer.UserId)
-			end)
-			if okA then
-				state.canChat = tostring(resA)
-				return
-			end
-			local okB, resB = pcall(function()
-				return game:GetService("Chat"):CanUserChatAsync(localPlayer.UserId)
-			end)
-			if okB then
-				state.canChat = tostring(resB)
-			else
-				state.canChat = "unknown"
-			end
-		end)
-
-		task.spawn(function()
-			local ok, results = pcall(function()
-				local filtered = game:GetService("TextService"):FilterStringAsync("hello", localPlayer.UserId)
-				local broadcast = filtered:GetNonChatStringForBroadcastAsync()
-				local toOther = nil
-				for _, other in ipairs(Players:GetPlayers()) do
-					if other ~= localPlayer then
-						toOther = filtered:GetChatForUserAsync(other.UserId)
-						break
-					end
-				end
-				return { broadcast, toOther }
-			end)
-			if ok and type(results) == "table" then
-				local text = "to everyone '" .. tostring(results[1]) .. "'"
-				if results[2] ~= nil then
-					text = text .. ", to another player '" .. tostring(results[2]) .. "'"
-				else
-					text = text .. " (no other player here to test with)"
-				end
-				state.filter = text
-				state.filterEmpty = results[1] == "" or results[2] == ""
-			else
-				state.filter = "could not run (" .. tostring(results) .. ")"
-			end
-		end)
-
-		task.wait(6)
-		local bad = state.canChat == "false" or state.filterEmpty == true
-		appendMessage("SYS", "Account check: can chat = " .. state.canChat .. "; filter test: " .. state.filter, bad and RED or SYS_BLUE)
 	end)
 
 	local lockedOff = setmetatable({}, { __mode = "k" })
